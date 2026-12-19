@@ -1,21 +1,21 @@
 ---
 name: codebase-brain
-description: Use when starting, continuing or finishing work in ANY codebase - orient in ~600 tokens with `python3 brain/brain.py brief "<task>"`, navigate with ctx/find/show/outline/impact instead of reading files, run tests through `run`, keep lessons/handoff/STRUCTURE.md true, and set the brain up in a new repo (`brain/brain.py init`). Also for "map", "document" or "onboard" a codebase.
+description: Use for any multi-file work in a codebase (starting, continuing, finishing, onboarding, mapping a repo). Orient with `python3 brain/brain.py brief "<task>"` (~600 tokens), navigate with ctx/find/outline/show/impact instead of reading files, run tests through `run`, keep lessons, handoff and STRUCTURE.md true, and set the brain up in a new repo (`init`). Skip for a trivial one-file edit.
 ---
 
-# Codebase Brain (v2)
+# Codebase Brain (v2.1)
 
-The brain = `AI_GUIDE.md` (rules, router, changelog) + `STRUCTURE.md` (every file, one line) + `symbols.idx` (symbol -> file:line) + `docs/LESSONS.md` + `docs/HANDOFF.md` + `brain/brain.py` (the tool). Goal: **least tokens, most accuracy**. Reading AI_GUIDE+STRUCTURE whole costs 10-50k tokens; `brief` costs ~600-900.
+The brain = `AI_GUIDE.md` (rules, router, changelog) + `STRUCTURE.md` (every file, one line) + `symbols.idx` (symbol -> file:start-end + params; globals, panels, CSS tokens; nested/common helpers hidden unless `--all`) + `docs/LESSONS.md` + `docs/HANDOFF.md` + `brain/brain.py` (the tool). Goal: **least tokens, most accuracy**. Reading AI_GUIDE+STRUCTURE whole costs 10-50k tokens; `brief` costs ~600-900.
 
-## 0. Output rules (always, no exceptions)
+## 0. Output rules (default; the user's own instructions win)
 No narration ("let me check..."). No recap of what you just did. No asking permission for obvious steps. Code/diff first. Final reply = **what changed / what could not be verified / what the owner must decide**. Park owner decisions in the plan instead of guessing.
 
 ## 1. Detect
-`brain/brain.py` exists -> **use mode** (section 2). Missing -> **set-up mode** (section 3); do not start feature work first unless told to.
+`brain/brain.py` exists -> **use mode** (section 2). Missing -> **set-up mode** (section 3); do not start feature work first unless told to. No `python3`? Try `python`; if neither exists, say so and fall back to normal search/read.
 
 ## 2. Use mode
 1. `python3 brain/brain.py brief "<task in a few words>"` -> rules, project, git status (**if BEHIND: `git fetch origin && git rebase origin/<main>` first**), plan step, last handoff, and the files / symbols / tests / lessons for the task. This replaces reading AI_GUIDE.md and STRUCTURE.md. Never read those, `symbols.idx`, or generated/built files whole.
-2. Need more, in this order of cost: `guide <section>` · `map <DIR>` · `ctx "<words>"` (find by meaning) · `find NAME` · `outline FILE` (symbols + line numbers) · `show NAME` (one body) · then `Read` with offset/limit.
+2. Need more, in this order of cost: `guide <section>` · `map <DIR>` · `ctx "<words>"` (find by meaning) · `find NAME` · `outline FILE` (symbols + line ranges) · `show NAME` (one body, exact range). A name not found? `find NAME --all` also lists nested/common helpers. Then · `Read` with offset/limit.
 3. **Before editing a symbol: `impact NAME`** (callers, importers, tests, blast radius HIGH/MEDIUM/LOW). HIGH = say so and keep the change minimal/backward compatible.
 4. Big work: copy `docs/PLAN_TEMPLATE.md` to `docs/<NAME>_PLAN.md`; work the first unchecked step; tick + Notes + log. Research facts in 2+ sources; never invent tables/formulas/API behaviour; record links.
 5. Edit small and exact, in the feature's own file. A test per feature. UI: screenshot at phone width and LOOK at it.

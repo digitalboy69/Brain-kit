@@ -5,7 +5,7 @@
 
 ## Session loop (the same every time)
 1. `python3 brain/brain.py start` - branch, behind the base?, next unchecked plan item. If behind: rebase first.
-2. Read `AI_GUIDE.md` (rules + router) once, `STRUCTURE.md` once. Find code with `python3 brain/brain.py find NAME`; read only that range.
+2. Do NOT read `AI_GUIDE.md`, `STRUCTURE.md` or `symbols.idx` whole: `brief` already carries what you need. Go deeper with `guide <section>`, `map <DIR>`, `ctx "<words>"`, `find NAME`, `outline FILE`, `show NAME` (the index stores exact line ranges; read only that range).
 3. Work the next step of the plan. Small edits, own files, a test per feature.
 4. `python3 brain/brain.py check --changed` (index, structure, secrets, build, syntax, only the tests that cover your change). Run any command through `run "<cmd>"`.
 5. Update `STRUCTURE.md` (files), the plan (tick + Notes + log), `AI_GUIDE.md` section 7 (one line), `learn "..."` for anything that cost time. Unfinished? `handoff "state"`.

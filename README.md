@@ -1,6 +1,6 @@
-# AI Brain Kit 2.0 - the fastest way to understand and change any codebase with an AI
+# AI Brain Kit 2.1 - the fastest way to understand and change any codebase with an AI
 
-One folder (`brain/`) that gives a project a memory and makes every AI session cheap: it finds the right files by meaning, shows only the code you need, tells you what a change will break, runs tests without flooding the chat, and remembers what went wrong. Pure Python 3 standard library, no network, no dependencies, never runs your code. Works with **Claude Code, Cursor, Copilot, Windsurf, Gemini CLI, Codex / AGENTS.md tools, Cline, Aider**.
+One folder (`brain/`) that gives a project a memory and makes every AI session cheap: it finds the right files by meaning, shows only the code you need, tells you what a change will break, runs tests without flooding the chat, and remembers what went wrong. Pure Python 3 standard library, no network, no dependencies. Indexing only reads your files and never executes your source; `run` and `check` execute only the commands you put in `brain.json` (or pass to `run`). Works with **Claude Code, Cursor, Copilot, Windsurf, Gemini CLI, Codex / AGENTS.md tools, Cline, Aider**.
 
 ## Why it saves tokens (measured on a real 588-file, 2.1M-token project)
 | Moment | Without | With the brain |
@@ -14,7 +14,8 @@ Every command runs in 0.1-1 s on that project.
 
 ## Install in 3 commands
 ```bash
-unzip ai-brain-kit.zip
+python3 make_zip.py        # builds dist/ai-brain-kit.zip and dist/ai-brain-skill.zip (or just clone this repo)
+unzip dist/ai-brain-kit.zip
 python3 ai-brain-kit/install.py /path/to/project --tool all    # or --tool claude,cursor ; add --no-hooks / --no-skill if unwanted
 cd /path/to/project && python3 brain/brain.py selftest && python3 brain/brain.py brief
 ```
@@ -25,7 +26,7 @@ Then tell an AI: *"Use the codebase-brain skill. Fill AI_GUIDE.md (Project in 10
 |---|---|---|
 | **Start** | `brief ["task"]` | Terse-output rules + project + git status (behind the base?) + plan step + last handoff + task context. ~600-900 tokens. Replaces reading the guide. |
 | **Find** | `ctx "task"` | Retrieval by meaning (BM25 over file purposes, names, symbols, router): best files, symbols with lines, tests, lessons. `--max TOKENS`. |
-| | `find NAME` / `outline FILE` / `show NAME [--lines N]` | Where is it / every symbol of a file / the body of one symbol. |
+| | `find NAME [--all]` / `outline FILE [--all]` / `show NAME [--lines N]` | Where is it (file:start-end + params) / every symbol of a file with ranges / the exact body of one symbol. Nested and very common helper names are hidden unless `--all`. |
 | | `map [DIR]` / `guide [SECTION]` | STRUCTURE.md for one folder / one AI_GUIDE section (no arg = sections with token cost). |
 | **Impact** | `impact NAME` | Every call site, import and mention (grouped, capped), importing modules, tests, **blast radius** LOW/MEDIUM/HIGH. |
 | | `tests-for FILE\|NAME` | Tests that cover it, with the command to run each. |
@@ -57,6 +58,9 @@ Per project it is installed automatically. For all your projects / claude.ai: up
 
 ## Config (`brain/brain.json`)
 `commands.build|syntax|tests[]` · `test_cmd` (template with `{test}`) · `ignore_dirs` · `ignore_globs` · `structure_ignore` · `index_ignore_globs` · `plans_glob` · `main_branch`. List settings are merged with the defaults, so upgrading never loses a built-in ignore.
+
+## The symbol index (`symbols.idx`, format v2)
+`name<TAB>kind<TAB>file:start-end<TAB>(params)`. Kinds: `fn class const type id` plus, for JS/TS, `global` (`window.X = ...`, `var X = window.X = ...`), `obj` (namespace objects such as `const Env = {...}`), `panel` (ids passed to `register_calls` such as `registerLatePanel('id')`), and for CSS `class` and `token` (`--custom-property`, with `used xN` / `unused`). Helpers nested inside functions, and function names that are defined in many files (`common_name_threshold`, default 4: `html`, `render`, `build`...), are stored as `local`: hidden from `find`, `outline` and `ctx` unless you pass `--all`. `map DIR` prints CSS families (`.panel-*`, `--accent-*`). Old v1 indexes (`file:line`) still load. Config keys: `register_calls`, `local_min_len`, `common_name_threshold`.
 
 ## Languages indexed
 Python, JS/TS/JSX/TSX/Vue/Svelte, Go, Rust, Java/Kotlin/C#/Scala, Ruby, PHP, C/C++, Swift, Dart, shell, SQL, HTML ids, CSS classes. Line-pattern based: fast and forgiving, may miss exotic syntax. Add a language: a regex list in `LANG` and an extension in `EXT` in `brain.py`.

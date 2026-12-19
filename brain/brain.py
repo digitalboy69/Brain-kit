@@ -3,7 +3,7 @@
 
 START   brief ["task words"]   the ONE command to begin a session: terse rules + project + status + handoff (+ task context). ~600 tokens.
 FIND    ctx "task"             task-aware retrieval: the files, symbols, tests, lessons and router rows for what you are about to do
-        find NAME              where is it defined?              outline FILE   every symbol of a file, with line numbers
+        find NAME [--all]      where is it defined? (+range, params)  outline FILE [--all]   every symbol of a file with line ranges (--all = nested helpers too)
         show NAME [--lines N]  the body of a symbol (capped)     map [DIR]      STRUCTURE.md for one folder only
         guide [SECTION]        one AI_GUIDE section, or the list of sections with their token cost
 IMPACT  impact NAME            who calls / imports it, which tests, blast radius      tests-for FILE|NAME   tests that cover it
@@ -16,9 +16,9 @@ SYSTEM  init [--tool all|claude,cursor,copilot,windsurf,gemini,agents,cline,aide
         start   check [--changed]   hooks   selftest   version
 Config: brain/brain.json. Languages: Python, JS/TS, Go, Rust, Java/Kotlin/C#, Ruby, PHP, C/C++, Swift, Dart, shell, SQL, HTML ids, CSS classes.
 """
-import datetime, fnmatch, json, math, os, re, subprocess, sys
+import collections, datetime, fnmatch, json, math, os, re, subprocess, sys
 
-VERSION = '2.0.0'
+VERSION = '2.1.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # brain/ lives at the project root
 CACHE = os.path.join(HERE, '.cache')
@@ -26,7 +26,7 @@ CFG_NAME = 'brain.json'
 TERSE = ('OUTPUT RULES (terse): no narration ("let me check..."), no recap of what you just did, no asking permission for obvious steps, '
          'code/diff first. Final reply = what changed / what could not be verified / what the owner must decide.')
 
-LIST_KEYS = ('ignore_dirs', 'ignore_globs', 'structure_ignore', 'index_ignore_globs')
+LIST_KEYS = ('ignore_dirs', 'ignore_globs', 'structure_ignore', 'index_ignore_globs', 'register_calls')
 DEFAULT_CFG = {
     "project": "",
     "ignore_dirs": [".git", "node_modules", "dist", "build", "out", "target", "vendor", "__pycache__", ".venv", "venv", ".next", ".nuxt", ".cache",
@@ -38,6 +38,9 @@ DEFAULT_CFG = {
                          "docs/ALL_FEATURES.md", "docs/LESSONS.md", "docs/HANDOFF.md"],
     "index_ignore_globs": ["brain/*", ".claude/*"],
     "max_index_file_kb": 1500,
+    "register_calls": ["registerPanel", "registerLatePanel", "registerTab", "registerRoute"],   # fn('id', ...) calls whose id becomes a `panel` symbol
+    "common_name_threshold": 4,           # a function name defined in this many files (html, render, build...) is a shared helper name: hidden unless --all; 0 = off
+    "local_min_len": 3,                   # nested helper functions shorter than this are not indexed
     "commands": {"build": "", "syntax": "", "tests": []},
     "test_cmd": "",                       # template with {test}, used by `check --changed`; auto-detected on init
     "plans_glob": "docs/*PLAN*.md",
@@ -171,6 +174,139 @@ EXT = {'.py': 'py', '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js', '.ts'
 def lang_of(rel):
     return EXT.get(os.path.splitext(rel)[1].lower())
 
+Sym = collections.namedtuple('Sym', 'name kind rel line end sig')
+STR_RX = re.compile(r'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)''')
+CSS_CLASS = P(r'^\s*\.([A-Za-z_][\w-]*)\s*[{,:\s]')
+# a file wrapped in one IIFE: "(function () {" / "(() => {" - its direct children count as top level
+JS_WRAP = P(r'^\s*[;!]?\s*\(\s*(?:async\s+)?(?:function\s*\*?\s*\([^)]*\)|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)\s*\{\s*$')
+JS_SYMS = [
+    ('class', P(r'^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)')),
+    ('fn', P(r'^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)')),
+    ('fn', P(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')),
+    ('fn', P(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?function\b')),
+    ('fn', P(r'^\s*(?:window|globalThis|self)\.([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)')),
+    ('global', P(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:window|globalThis|self)\.[A-Za-z_$][\w$]*\s*=(?!=)')),
+    ('global', P(r'^\s*(?:window|globalThis|self)\.([A-Za-z_$][\w$]*)\s*=(?!=)')),
+    ('obj', P(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Z][\w$]+)\s*=\s*(?:\{|\[|Object\.|\(\s*function|\(\s*\(\s*\)\s*=>|new\s)')),
+    ('const', P(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Z0-9_]+)\s*=')),
+    ('type', P(r'^\s*(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)')),
+]
+
+def _sig(code, end_of_name):
+    pm = re.search(r'\(([^()]*)\)', code[end_of_name:].split('{')[0])
+    return '(' + re.sub(r'\s+', ' ', pm.group(1)).strip()[:60] + ')' if pm else ''
+
+def index_js(rel, c):
+    """JS/TS: brace-depth aware. Top level (or direct children of a whole-file IIFE) = real symbols; deeper helpers = kind 'local'
+    (stored, hidden by default). Adds window.X / namespace objects, registerXxx('id') panels, end line and parameter list."""
+    lines = text_of(rel).split('\n')
+    regs = c.get('register_calls') or []
+    reg_rx = P(r'''\b(?:%s)\s*\(\s*['"]([\w:./-]+)['"]''' % '|'.join(re.escape(x) for x in regs)) if regs else None
+    minlen = int(c.get('local_min_len', 3))
+    base = 1 if any(JS_WRAP.match(l) for l in lines[:40] if not l.lstrip().startswith(('//', '/*', '*'))) else 0
+    out, seen, seen_loc, stack = [], set(), set(), []
+    depth = 0; in_blk = in_tpl = False
+    for i, raw in enumerate(lines, 1):
+        if len(raw) > 400:
+            continue
+        code = STR_RX.sub('""', raw)
+        if in_blk:
+            k = code.find('*/')
+            if k < 0:
+                continue
+            code = code[k + 2:]; in_blk = False
+        code = re.sub(r'/\*.*?\*/', '', code)
+        if '/*' in code:
+            code = code[:code.index('/*')]; in_blk = True
+        if in_tpl:
+            if code.count('`') % 2 == 1:
+                in_tpl = False
+            continue
+        if '`' in code:
+            code = code[:code.index('`')]; in_tpl = True
+        code = re.sub(r'//.*$', '', code)
+        d0 = depth
+        if base == 0 and d0 > 0 and raw[:1] not in (' ', '\t', '') and re.match(r'(?:export\s+)?(?:async\s+)?(?:function|class)\b', raw):
+            for it in stack:                       # depth drifted (regex literal etc.): resync at a column-0 declaration
+                out[it[0]][4] = i - 1
+            stack = []; depth = d0 = 0
+        o, cl = code.count('{'), code.count('}')
+        depth = max(0, d0 + o - cl)
+        for it in stack[:]:
+            if depth > it[1]:
+                it[2] = True
+            if it[2] and depth <= it[1]:
+                out[it[0]][4] = i; stack.remove(it)
+            elif not it[2] and i - out[it[0]][3] >= 3:
+                stack.remove(it)
+        hit = None
+        for kind, rx in JS_SYMS:
+            m = rx.match(code)
+            if m:
+                hit = (kind, m.group(1), m); break
+        if hit:
+            kind, name, m = hit; orig = kind; ok = True
+            if d0 > base:
+                if kind in ('fn', 'class') and len(name) >= minlen and name not in seen_loc:
+                    seen_loc.add(name); kind = 'local'
+                else:
+                    ok = False
+            elif kind in ('fn', 'class') and len(name) < 2:
+                ok = False
+            elif kind in ('fn', 'class') and (name, kind) in seen:
+                ok = False
+            else:
+                seen.add((name, kind))
+            if ok:
+                out.append([name, kind, rel, i, i, _sig(code, m.end(1)) if orig == 'fn' else ''])
+                r = len(out) - 1
+                if o > 0 and depth > d0:
+                    stack.append([r, d0, True])
+                elif o == 0 and not code.rstrip().endswith((';', ',')):
+                    stack.append([r, d0, False])
+        if reg_rx and not raw.lstrip().startswith(('//', '*', '/*')):
+            for rm in reg_rx.finditer(raw):
+                if ('panel', rm.group(1)) not in seen:
+                    seen.add(('panel', rm.group(1))); out.append([rm.group(1), 'panel', rel, i, i, ''])
+    return [Sym(*r) for r in out]
+
+def index_css(rel, c):
+    """CSS/SCSS: class selectors + custom properties (--token). Usage counts are added by cmd_index."""
+    out, seen = [], set()
+    for i, line in enumerate(text_of(rel).split('\n'), 1):
+        if len(line) > 400:
+            continue
+        for t in re.findall(r'(?<![\w-])(--[A-Za-z][\w-]*)\s*:', line):
+            if ('token', t) not in seen:
+                seen.add(('token', t)); out.append(Sym(t, 'token', rel, i, i, ''))
+        m = CSS_CLASS.search(line)
+        if m and ('class', m.group(1)) not in seen:
+            seen.add(('class', m.group(1))); out.append(Sym(m.group(1), 'class', rel, i, i, ''))
+    return out
+
+def index_generic(rel, c, lang):
+    lines = text_of(rel).split('\n'); out, seen = [], set()
+    for i, line in enumerate(lines, 1):
+        if len(line) > 400:
+            continue
+        for kind, rx in LANG[lang]:
+            m = rx.search(line)
+            if not m:
+                continue
+            name = m.group(1)
+            if (name, kind) in seen and kind in ('class', 'fn'):
+                break
+            seen.add((name, kind)); end, sig = i, ''
+            if kind in ('fn', 'class', 'type') and lang not in ('html', 'css', 'sql') and len(lines) <= 4000:
+                try:
+                    end = max(i, body_range(lines, i - 1, lang, 400)[1] + 1)
+                except Exception:
+                    end = i
+                if kind == 'fn':
+                    sig = _sig(line, m.end(1))
+            out.append(Sym(name, kind, rel, i, end, sig)); break
+    return out
+
 def index_file(rel, c):
     lang = lang_of(rel)
     if not lang:
@@ -178,20 +314,23 @@ def index_file(rel, c):
     p = os.path.join(ROOT, rel)
     if os.path.getsize(p) > c['max_index_file_kb'] * 1024 or is_binary(p):
         return []
-    out, seen = [], set()
-    for i, line in enumerate(text_of(rel).split('\n'), 1):
-        if len(line) > 400:
+    if lang == 'js':
+        return index_js(rel, c)
+    if lang == 'css':
+        return index_css(rel, c)
+    return index_generic(rel, c, lang)
+
+def prefix_groups(rows, d=None):
+    """CSS class / token families (panel-*, --accent-*): the vocabulary a UI overhaul needs."""
+    g = {}
+    for r in rows:
+        if r.kind not in ('class', 'token') or lang_of(r.rel) != 'css' or (d and not r.rel.startswith(d)):
             continue
-        for kind, rx in LANG[lang]:
-            m = rx.search(line)
-            if m:
-                name = m.group(1)
-                if (name, kind) in seen and kind in ('class', 'fn'):
-                    break
-                seen.add((name, kind))
-                out.append((name, kind, rel, i))
-                break
-    return out
+        n = r.name.lstrip('-')
+        if '-' in n:
+            k = ('.' if r.kind == 'class' else '--') + n.split('-')[0] + '-*'
+            g[k] = g.get(k, 0) + 1
+    return sorted(((k, v) for k, v in g.items() if v >= 3), key=lambda kv: -kv[1])[:12]
 
 def area_of(rel):
     parts = rel.split('/')
@@ -203,7 +342,7 @@ def area_of(rel):
 
 _IDX = None
 def load_idx(build_if_missing=True):
-    """[(name, kind, rel, line)] from symbols.idx (rebuilt when absent)."""
+    """[Sym(name, kind, rel, line, end, sig)] from symbols.idx (rebuilt when absent). Reads v1 (file:line) and v2 (file:start-end<TAB>sig)."""
     global _IDX
     if _IDX is not None:
         return _IDX
@@ -218,7 +357,10 @@ def load_idx(build_if_missing=True):
             a = ln.rstrip('\n').split('\t')
             if len(a) >= 3 and ':' in a[2]:
                 rel, _, num = a[2].rpartition(':')
-                rows.append((a[0], a[1], rel, int(num) if num.isdigit() else 0))
+                s0, _, e0 = num.partition('-')
+                line = int(s0) if s0.isdigit() else 0
+                sig = a[3] if len(a) > 3 and (a[3].startswith(('(', 'used x')) or a[3] == 'unused') else ''
+                rows.append(Sym(a[0], a[1], rel, line, int(e0) if e0.isdigit() else line, sig))
     _IDX = rows
     return rows
 
@@ -233,9 +375,22 @@ def cmd_index(c=None, quiet=False):
         if any(fnmatch.fnmatch(rel, g) for g in c['index_ignore_globs']):
             continue
         rows += index_file(rel, c)
-    lines = ['# AUTO-GENERATED by brain/brain.py - do not edit. Format: name<TAB>kind<TAB>file:line',
-             '# Use: python3 brain/brain.py find NAME   (never read this file whole)']
-    lines += ['%s\t%s\t%s:%d' % r for r in sorted(rows, key=lambda r: (r[0].lower(), r[2], r[3]))]
+    use = {}
+    for f in files:
+        if lang_of(f) in ('css', 'html', 'js'):
+            for m in re.finditer(r'var\(\s*(--[\w-]+)', text_of(f)):
+                use[m.group(1)] = use.get(m.group(1), 0) + 1
+    th = int(c.get('common_name_threshold', 4)); where = {}
+    for r in rows:
+        if r.kind == 'fn':
+            where.setdefault(r.name, set()).add(r.rel)
+    if th > 0:
+        rows = [r._replace(kind='local') if r.kind == 'fn' and len(where[r.name]) >= th else r for r in rows]
+    rows = [r._replace(sig=('used x%d' % use[r.name]) if use.get(r.name) else 'unused') if r.kind == 'token' else r for r in rows]
+    lines = ['# AUTO-GENERATED by brain/brain.py - do not edit. Format v2: name<TAB>kind<TAB>file:start-end<TAB>(params | used xN)',
+             '# kinds: fn class const type id global obj panel token local(nested helper: hidden unless --all). Use: python3 brain/brain.py find NAME   (never read this file whole)']
+    lines += [('%s\t%s\t%s:%s\t%s' % (r.name, r.kind, r.rel, ('%d-%d' % (r.line, r.end)) if r.end > r.line else str(r.line), r.sig)).rstrip('\t')
+              for r in sorted(rows, key=lambda r: (r.name.lower(), r.rel, r.line))]
     write('symbols.idx', '\n'.join(lines) + '\n')
     _IDX = None
     top = sorted(by_area.items(), key=lambda kv: -kv[1][1])[:14]
@@ -251,28 +406,42 @@ def cmd_index(c=None, quiet=False):
         g = g.rstrip('\n') + '\n\n## 8. Auto-generated map (do not edit)\n' + block + '\n'
     write('AI_GUIDE.md', g)
     if not quiet:
-        print('index: %d files, %d symbols -> symbols.idx (+ small stats block in AI_GUIDE.md)' % (len(files), len(rows)))
+        print('index: %d files, %d symbols (%d local helpers, hidden unless --all) -> symbols.idx (+ small stats block in AI_GUIDE.md)' % (len(files), len(rows), sum(1 for r in rows if r.kind == 'local')))
 
 # ------------------------------------------------------------------ find / outline / show
+RANK = {'global': 0, 'obj': 0, 'class': 1, 'fn': 1, 'panel': 1, 'type': 2, 'const': 2, 'token': 3, 'id': 3, 'local': 5}
+
+def fmt_loc(r):
+    return '%s:%d' % (r.rel, r.line) + ('-%d' % r.end if r.end > r.line else '')
+
 def cmd_find(args):
+    show_all = '--all' in args
+    args = [a for a in args if a != '--all']
     if not args:
-        print('usage: find NAME'); return 2
-    q = args[0].lower(); rows = load_idx()
-    ex = [r for r in rows if r[0].lower() == q]
-    pre = [r for r in rows if r[0].lower().startswith(q) and r not in ex]
-    sub = [r for r in rows if len(q) > 3 and q in r[0].lower() and r not in ex and r not in pre]
+        print('usage: find NAME [--all]'); return 2
+    q = args[0].lower(); allrows = load_idx()
+    rows = [r for r in allrows if show_all or r.kind != 'local']
+    key = lambda r: (RANK.get(r.kind, 4), r.rel, r.line)
+    ex = sorted([r for r in rows if r.name.lower() == q], key=key)
+    pre = sorted([r for r in rows if r.name.lower().startswith(q) and r not in ex], key=key)
+    sub = sorted([r for r in rows if len(q) > 3 and q in r.name.lower() and r not in ex and r not in pre], key=key)
     hits = (ex + pre + sub)[:30]
-    for n, k, rel, ln in hits:
-        print('%s\t%s\t%s:%d' % (n, k, rel, ln))
+    for r in hits:
+        print('%s\t%s\t%s' % (r.name, r.kind, fmt_loc(r)) + ('\t' + r.sig if r.sig else ''))
+    hidden = [r for r in allrows if r.kind == 'local' and r.name.lower() == q] if not show_all else []
     if not hits:
         print('no symbol like "%s". Try: ctx "words about it"  (finds by meaning), or grep inside one folder.' % args[0])
     elif len(ex + pre + sub) > 30:
         print('... more; use a longer name')
+    if hidden:
+        print('(+%d local helper(s) named "%s" hidden; add --all to list them)' % (len(hidden), args[0]))
     return 0
 
 def cmd_outline(args):
     if not args:
-        print('usage: outline FILE'); return 2
+        print('usage: outline FILE [--all]'); return 2
+    show_all = '--all' in args
+    args = [a for a in args if a != '--all']
     rel = args[0]
     cands = [f for f in project_files() if f == rel or f.endswith('/' + rel)]
     if not cands:
@@ -281,9 +450,12 @@ def cmd_outline(args):
     n, b = lines_bytes(rel)
     purpose = parse_structure().get(rel, '')
     print('%s  (%d lines, ~%d tokens)%s' % (rel, n, est(text_of(rel)), ('  - ' + purpose) if purpose else ''))
-    syms = sorted([r for r in load_idx() if r[2] == rel], key=lambda r: r[3])
-    for name, kind, _, ln in syms[:200]:
-        print('%5d %-5s %s' % (ln, kind, name))
+    allsyms = sorted([r for r in load_idx() if r.rel == rel], key=lambda r: r.line)
+    syms = [r for r in allsyms if show_all or r.kind != 'local']
+    for r in syms[:200]:
+        print('%5d-%-5d %-6s %s%s' % (r.line, r.end, r.kind, r.name, r.sig))
+    if len(allsyms) > len(syms):
+        print('(+%d local helpers hidden; outline FILE --all)' % (len(allsyms) - len(syms)))
     if not syms:
         print('(no indexed symbols; use: show/Read with offset)')
     return 0
@@ -332,15 +504,19 @@ def cmd_show(args):
         maxn = int(args[args.index('--lines') + 1]);
     want_file = args[args.index('--file') + 1] if '--file' in args else None
     name = args[0]
-    rows = [r for r in load_idx() if r[0] == name and (not want_file or r[2].endswith(want_file))] or \
-           [r for r in load_idx() if r[0].lower() == name.lower() and (not want_file or r[2].endswith(want_file))]
+    rows = [r for r in load_idx() if r.name == name and (not want_file or r.rel.endswith(want_file))] or \
+           [r for r in load_idx() if r.name.lower() == name.lower() and (not want_file or r.rel.endswith(want_file))]
+    rows.sort(key=lambda r: (RANK.get(r.kind, 4), r.rel, r.line))
     if not rows:
         print('no symbol "%s"; try: find %s' % (name, name[:6])); return 1
     if len(rows) > 1:
-        print('%d definitions; showing the first. Others: %s' % (len(rows), ', '.join('%s:%d' % (r[2], r[3]) for r in rows[1:6])))
-    _, kind, rel, ln = rows[0]
+        print('%d definitions; showing the first. Others: %s' % (len(rows), ', '.join(fmt_loc(r) for r in rows[1:6])))
+    _, kind, rel, ln, end, _sg = rows[0]
     lines = text_of(rel).split('\n')
-    a, b = body_range(lines, ln - 1, lang_of(rel) or '', maxn)
+    if end > ln:
+        a, b = ln - 1, end - 1            # exact range stored by the index
+    else:
+        a, b = body_range(lines, ln - 1, lang_of(rel) or '', maxn)
     seg = lines[a:b + 1]
     shown = seg[:maxn]
     print('%s:%d-%d (%d lines)' % (rel, a + 1, b + 1, len(seg)))
@@ -425,6 +601,9 @@ def cmd_map(args):
         print('... %d more; use a deeper folder' % (len(hits) - 150))
     if not hits:
         print('nothing under "%s"' % d)
+    pg = prefix_groups(load_idx(), d)
+    if pg:
+        print('css families: ' + ', '.join('%s (%d)' % kv for kv in pg))
     return 0
 
 def guide_sections():
@@ -509,8 +688,9 @@ def tests_for_file(rel):
 def build_docs():
     st = parse_structure(); idx = load_idx(); docs = {}
     by_file = {}
-    for n, k, rel, ln in idx:
-        by_file.setdefault(rel, []).append((n, ln))
+    for r in idx:
+        if r.kind != 'local':
+            by_file.setdefault(r.rel, []).append((r.name, r.line))
     for rel in project_files():
         if rel in ('symbols.idx',) or rel.startswith(('brain/', '.claude/')):
             continue

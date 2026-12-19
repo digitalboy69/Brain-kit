@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+brain/.cache/
+brain/brain.json
+dist/
+.DS_Store
