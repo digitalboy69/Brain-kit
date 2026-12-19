@@ -33,7 +33,7 @@ cd <PROJECT> && python3 brain/brain.py ready
 ```
 Do what it lists until it prints `READY`:
 - `brain/brain.json` -> `commands` (build / syntax / tests) and `test_cmd`: the project's real commands (look at package.json, Makefile, pyproject, CI files). No tests or build? set `"commands_checked": true`.
-- `AI_GUIDE.md`: fill every section marked `(FILL IN)` - architecture in 10 lines, **Router** (one row per feature in the user's words -> files -> 2-4 symbols), gotchas - then delete the marker.
+- `AI_GUIDE.md`: answer every bullet of **Project in 10 lines**, fill the sections marked `(FILL IN)` (architecture in 10 lines, **Router**: one row per feature in the user's words -> files -> 2-4 symbols, gotchas), then delete the markers.
 - `STRUCTURE.md`: replace every `(describe me)` with one line saying what the file DOES.
 Gather facts with `python3 brain/brain.py inventory`, `map <DIR>`, `outline FILE`, `show NAME`, `ctx "<words>"`; never read generated/built/vendor files or `symbols.idx` whole.
 

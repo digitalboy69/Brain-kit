@@ -27,7 +27,7 @@ No narration ("let me check..."). No recap of what you just did. No asking permi
 ## 3. Set-up mode (new repo)
 1. Install: `python3 <skill folder>/scripts/install.py . --tool auto` (the skill folder is `.claude/skills/codebase-brain` or `~/.claude/skills/codebase-brain`; it bundles the brain). No bundled installer? Follow `INSTALL_FOR_AI.md` of https://github.com/digitalboy69/Brain-kit (clone to a temp folder, run its `install.py`, delete the clone).
    This copies `brain/`, runs `init` (config, AI_GUIDE.md, STRUCTURE.md draft, tool pointer files, pre-commit hook), builds `symbols.idx` and self-tests.
-2. `python3 brain/brain.py ready` -> do what it lists until it prints READY: fill AI_GUIDE.md `(FILL IN)` sections (Architecture in 10 lines, **Router**: one row per feature, user words -> files -> 2-4 symbols, Gotchas) and delete the marker; replace every "describe me" in STRUCTURE.md (what the file DOES, one line); put real build/syntax/test commands in `brain/brain.json` -> `commands` (+ `test_cmd` with `{test}`), or set `commands_checked`.
+2. `python3 brain/brain.py ready` -> do what it lists until it prints READY: fill AI_GUIDE.md (every bullet of Project in 10 lines + the `(FILL IN)` sections: Architecture in 10 lines, **Router**: one row per feature, user words -> files -> 2-4 symbols, Gotchas) and delete the marker; replace every "describe me" in STRUCTURE.md (what the file DOES, one line); put real build/syntax/test commands in `brain/brain.json` -> `commands` (+ `test_cmd` with `{test}`), or set `commands_checked`.
 3. `python3 brain/brain.py audit` has no ERROR. Do not change source code. Commit only if asked.
 
 ## 4. Quality bar

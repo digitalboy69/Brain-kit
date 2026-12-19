@@ -1338,13 +1338,13 @@ exit 0
 
 def cmd_ready(args=None):
     """Is the brain ready to work with? Lists what is still missing; exit 0 only when READY."""
-    c = cfg(); todo = []
+    c = cfg(); todo = []; note = ''
     g = read('AI_GUIDE.md') or ''
     if not g:
         todo.append('AI_GUIDE.md is missing: run `python3 brain/brain.py init`')
     else:
-        if 'FILL IN' in g:
-            todo.append('AI_GUIDE.md: fill every section marked (FILL IN) from the real code, then delete the marker')
+        if re.search(r'FILL (?:THIS )?IN', g) or re.search(r'Project in 10 lines[^\n]*\n(?:- [^\n]*:\s*\n){3,}', g):
+            todo.append('AI_GUIDE.md: fill "Project in 10 lines" (answer every bullet) and the sections marked (FILL IN) from the real code, then delete the markers')
         if g and not router_rows():
             todo.append('AI_GUIDE.md: Router has no rows (one row per feature: user words -> files -> 2-4 symbols)')
     dm = sum(1 for v in parse_structure().values() if 'describe me' in v)
@@ -1357,7 +1357,7 @@ def cmd_ready(args=None):
     if rc == 0:
         _, hp, _ = sh('git config core.hooksPath')
         if hp != '.githooks' or not os.path.exists(os.path.join(ROOT, '.githooks', 'pre-commit')):
-            todo.append('git hook missing: run `python3 brain/brain.py hooks`')
+            note = 'note: git hook not active (no secret scan on commit): run `python3 brain/brain.py hooks`; if git refuses the setting, run `brain.py secrets` before committing'
     p = os.path.join(ROOT, 'symbols.idx')
     if not os.path.exists(p):
         todo.append('symbols.idx missing: run `python3 brain/brain.py index`')
@@ -1367,8 +1367,12 @@ def cmd_ready(args=None):
         print('NOT READY (%d):' % len(todo))
         for t in todo:
             print('  - ' + t)
+        if note:
+            print(note)
         return 1
     print('READY')
+    if note:
+        print(note)
     return 0
 
 def cmd_hooks():
