@@ -89,6 +89,8 @@ def main():
         check('retro: repeated command -> recipe suggestion', 'REPEATED 3x' in o and 'recipe add' in o, o)
         check('retro: find misses', 'found nothing 2x' in o, o)
         check('retro: token summary', 'TOKENS by command' in o, o)
+        open(os.path.join(tmp, 'boom.py'), 'w').write('import nothing_here_xyz\n'); run(B + 'run python3 boom.py', tmp)
+        rc, o = run(B + 'retro', tmp); check('retro keeps the real exception, not "Traceback"', 'ModuleNotFoundError' in o, o)
         rc, o = run(B + 'recipe add chk "python3 chk.py" --note "flag check" --test src/kp.js', tmp); check('recipe add', rc == 0 and 'saved' in o, o)
         rc, o = run(B + 'recipe add leak "echo ghp_abcdefghijklmnopqrstuvwxyz0123456789"', tmp); check('recipe refuses secrets', rc != 0 and 'secret' in o, o)
         rc, o = run(B + 'recipe add bad "x" --test nope/none.py', tmp); check('recipe checks its test path exists', rc != 0, o)

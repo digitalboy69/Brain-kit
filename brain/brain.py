@@ -1402,8 +1402,11 @@ def read_usage():
 
 def first_error(full):
     ls = [l.strip() for l in full.split('\n') if l.strip()]
+    exc = [l for l in ls if re.match(r'^[\w.]*(?:Error|Exception|Warning)\b', l)]       # Python: the last line of a traceback is the real error
+    if exc:
+        return exc[-1][:160]
     for l in ls:
-        if re.search(r'(?i)\b(error|failed|failure|exception|assert\w*|traceback|not found|cannot|undefined)\b', l):
+        if re.search(r'(?i)\b(error|failed|failure|exception|assert\w*|not found|cannot|undefined)\b', l) and not l.startswith('Traceback'):
             return l[:160]
     return ls[-1][:160] if ls else ''
 
