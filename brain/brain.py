@@ -193,8 +193,14 @@ JS_SYMS = [
 ]
 
 def _sig(code, end_of_name):
-    pm = re.search(r'\(([^()]*)\)', code[end_of_name:].split('{')[0])
-    return '(' + re.sub(r'\s+', ' ', pm.group(1)).strip()[:60] + ')' if pm else ''
+    """Parameter list right after the name: `name(a, b)`, `= (a, b) =>`, `= function (a)`, `= x =>`; never a call inside the body."""
+    t = code[end_of_name:]
+    m = re.match(r'\s*(?:=\s*(?:async\s*)?)?(?:function\s*\*?\s*[\w$]*\s*)?\(([^()]*)\)', t) or re.match(r'\s*:?=\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*=>', t)
+    return '(' + re.sub(r'\s+', ' ', m.group(1)).strip()[:60] + ')' if m else ''
+
+def generic_name(name, maxlen=7):
+    """html, text, build, toast, btn: short single lowercase words are shared helper names. camelCase / long / snake_case names are distinctive."""
+    return len(name) <= maxlen and re.fullmatch(r'[A-Za-z][a-z0-9]*', name) is not None
 
 def index_js(rel, c):
     """JS/TS: brace-depth aware. Top level (or direct children of a whole-file IIFE) = real symbols; deeper helpers = kind 'local'
@@ -206,8 +212,10 @@ def index_js(rel, c):
     base = 1 if any(JS_WRAP.match(l) for l in lines[:40] if not l.lstrip().startswith(('//', '/*', '*'))) else 0
     out, seen, seen_loc, stack = [], set(), set(), []
     depth = 0; in_blk = in_tpl = False
+    if lines and sum(len(l) for l in lines) / len(lines) > 400:
+        return []                              # minified / bundled: not a source file
     for i, raw in enumerate(lines, 1):
-        if len(raw) > 400:
+        if len(raw) > 20000:
             continue
         code = STR_RX.sub('""', raw)
         if in_blk:
@@ -247,8 +255,13 @@ def index_js(rel, c):
         if hit:
             kind, name, m = hit; orig = kind; ok = True
             if d0 > base:
-                if kind in ('fn', 'class') and len(name) >= minlen and name not in seen_loc:
-                    seen_loc.add(name); kind = 'local'
+                if kind in ('fn', 'class') and len(name) >= minlen and generic_name(name):
+                    if name in seen_loc:
+                        ok = False
+                    else:
+                        seen_loc.add(name); kind = 'local'
+                elif kind in ('fn', 'class') and len(name) >= minlen and (name, kind) not in seen:
+                    seen.add((name, kind))             # distinctive nested name (buildFullReportText): keep visible
                 else:
                     ok = False
             elif kind in ('fn', 'class') and len(name) < 2:
@@ -264,6 +277,26 @@ def index_js(rel, c):
                     stack.append([r, d0, True])
                 elif o == 0 and not code.rstrip().endswith((';', ',')):
                     stack.append([r, d0, False])
+        if len(code) > 120:                         # dense style: several `function x(){...}` on one line
+            first = hit[2].start(1) if hit else -1
+            for xm in re.finditer(r'(?<![\w$.])(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(', code):
+                if xm.start(1) == first:
+                    continue
+                dp = d0 + code[:xm.start()].count('{') - code[:xm.start()].count('}')
+                nm = xm.group(1)
+                if dp > base and generic_name(nm):
+                    if len(nm) < minlen or nm in seen_loc:
+                        continue
+                    seen_loc.add(nm); k2 = 'local'
+                elif dp > base:
+                    if len(nm) < minlen or (nm, 'fn') in seen:
+                        continue
+                    seen.add((nm, 'fn')); k2 = 'fn'
+                elif len(nm) < 2 or (nm, 'fn') in seen:
+                    continue
+                else:
+                    seen.add((nm, 'fn')); k2 = 'fn'
+                out.append([nm, k2, rel, i, i, _sig(code, xm.end(1))])
         if reg_rx and not raw.lstrip().startswith(('//', '*', '/*')):
             for rm in reg_rx.finditer(raw):
                 if ('panel', rm.group(1)) not in seen:
@@ -421,7 +454,7 @@ def cmd_find(args):
         print('usage: find NAME [--all]'); return 2
     q = args[0].lower(); allrows = load_idx()
     rows = [r for r in allrows if show_all or r.kind != 'local']
-    key = lambda r: (RANK.get(r.kind, 4), r.rel, r.line)
+    key = lambda r: (RANK.get(r.kind, 4) + (2 if r.kind == 'class' and lang_of(r.rel) == 'css' else 0), r.rel, r.line)
     ex = sorted([r for r in rows if r.name.lower() == q], key=key)
     pre = sorted([r for r in rows if r.name.lower().startswith(q) and r not in ex], key=key)
     sub = sorted([r for r in rows if len(q) > 3 and q in r.name.lower() and r not in ex and r not in pre], key=key)
@@ -582,8 +615,10 @@ def cmd_structure(args):
 
 def cmd_map(args):
     st = parse_structure()
-    if not st:
+    if not st and not args:
         print('STRUCTURE.md has no entries yet: run `structure --draft`'); return 1
+    if not st:
+        print('(STRUCTURE.md has no entries yet: run `structure --draft` for file purposes)')
     if not args:
         cnt = {}
         for p in st:
@@ -1408,4 +1443,7 @@ def main():
     print(__doc__); return 0
 
 if __name__ == '__main__':
-    sys.exit(main() or 0)
+    try:
+        sys.exit(main() or 0)
+    except BrokenPipeError:
+        sys.exit(0)

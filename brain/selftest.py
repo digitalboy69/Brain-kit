@@ -21,6 +21,7 @@ def main():
         open(os.path.join(tmp, 'src/kp.js'), 'w').write("/** KP system */\n(function () {\n  'use strict';\n  const html = (s) => s;\n  function build(a, b) {\n    return a + b;\n  }\n  window.KP = {\n    calc: function () { return 1; },\n  };\n  window.FM = {};\n  window.XS = Object.freeze({ a: 1 });\n  var GK = window.GK = {};\n  window.registerLatePanel('late-report', function () {});\n  const $ = (s) => s;\n})();\n")
         for n in range(1, 5): open(os.path.join(tmp, 'src/h%d.js' % n), 'w').write('/** helper %d */\n(function () {\n  function render() { return 1; }\n  function only%d() { return 2; }\n})();\n' % (n, n))
         open(os.path.join(tmp, 'src/theme.css'), 'w').write('/* theme */\n:root { --accent: #fff; --panel-bg: #000; }\n.panel-late { color: var(--accent); }\n.panel-main { color: var(--accent); }\n.panel-side { color: red; }\n')
+        open(os.path.join(tmp, 'src/dense.js'), 'w').write('/** dense style */\nfunction outer(){function innerHelper(a){return a;} function toast(){return 1;}}function second(x){return x;}function third(){return 3;}\nconst esc=s=>String(s==null?"":s);\n')
         run('git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init', tmp)
         shutil.copytree(HERE, os.path.join(tmp, 'brain'), ignore=shutil.ignore_patterns('__pycache__', '.cache', 'brain.json'))
         B = 'python3 brain/brain.py '
@@ -38,6 +39,10 @@ def main():
         rc, o = run(B + 'find render', tmp); check('common helper names hidden', 'hidden' in o and '\tfn\t' not in o, o)
         rc, o = run(B + 'find render --all', tmp); check('--all lists common helpers', o.count('\tlocal\t') == 4, o)
         rc, o = run(B + 'find html', tmp); check('IIFE helper kept but 1-char $ dropped', run(B + 'find $ --all', tmp)[1].count('src/kp.js') == 0, o)
+        for nm in ('second', 'third', 'innerHelper'):
+            rc, o = run(B + 'find ' + nm, tmp); check('dense line: ' + nm + ' indexed', '\tfn\tsrc/dense.js' in o, o)
+        rc, o = run(B + 'find toast', tmp); check('generic nested name hidden', 'hidden' in o and '\tfn\t' not in o, o)
+        rc, o = run(B + 'find esc', tmp); check('arrow param list is the param, not the body', '(s)' in o and 'null' not in o, o)
         rc, o = run(B + 'find --accent', tmp); check('index: css token + usage', '\ttoken\t' in o and 'used x2' in o, o)
         rc, o = run(B + 'map src', tmp); check('map shows css families', 'css families' in o and '.panel-*' in o, o)
         open(os.path.join(tmp, 'symbols.idx'), 'w').write('oldfn\tfn\tsrc/app.py:3\n')

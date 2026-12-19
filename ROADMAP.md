@@ -6,11 +6,14 @@ The index is the map every other command trusts. A wrong map costs more tokens t
 | Blind spot | Fix in v2.1 | Principle |
 |---|---|---|
 | Public objects (`window.KP = {...}`, `var GK = window.GK = {}`, `Object.freeze(...)`) absent | New kinds `global` / `obj`; 2-letter constants allowed | Index the **public surface** first: that is what other code calls. |
-| 34x `html`, 29x `text`, `$`, `h`, `X` | Nested helpers and names defined in 4+ files become `local` (hidden unless `--all`); names under 2 chars dropped | **Noise is a cost.** Hide by default, never delete: `--all` keeps it recoverable. |
+| 34x `html`, 29x `text`, `$`, `h`, `X` | Nested short generic names (`html`, `build`) and names defined in 4+ files become `local` (hidden unless `--all`); camelCase names stay visible; names under 2 chars dropped | **Noise is a cost.** Hide by default, never delete: `--all` keeps it recoverable. |
 | `file:line` only | `file:start-end` + parameter list; `show` reads the exact range | A pointer without a size makes the reader guess. |
 | Late panels, CSS tokens invisible | `register_calls` config -> `panel` kind; CSS `token` kind with `used xN`/`unused`; `map DIR` prints `.panel-*` families | Each project has its own registration vocabulary; make it configuration, not code. |
 
 Design rules kept: pure standard library, line-based (fast: 8,200 symbols in 0.4 s), old `file:line` indexes still load, every new behaviour has a selftest case.
+
+## Validated on a real project (208 files, 4,638 symbols, 0.15 s)
+Running the new indexer on an uploaded real repo found three bugs the synthetic tests missed, all fixed and covered by selftest: lines over 400 characters were skipped (and corrupted brace counting), dense code with several `function x(){}` on one line indexed only the first, and arrow functions with one bare parameter got the wrong parameter list. It also showed that hiding every nested helper is too aggressive (`buildFullReportText`, `closeModal` are distinctive), so only short generic words are hidden. CSS families (`.le-*`, `.aw-*`...) and `--line used x276` come out as intended.
 
 ## Known limits (be honest about them)
 - Brace counting ignores regex literals and some multi-line strings; a drift resyncs at the next column-0 declaration but can mislabel a few symbols as `local`.
