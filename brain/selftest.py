@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """python3 brain/brain.py selftest  - builds a throw-away project in a temp folder and checks every command. Exit 0 = the kit works on this machine."""
-import os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESULT = 1
 def run(cmd, cwd, ok=(0,)):
@@ -73,6 +73,38 @@ def main():
         open(os.path.join(tmp, 'newfile.py'), 'w').write('"""New file"""\n'); run('git add newfile.py', tmp)
         rc, o = run(B + 'structure', tmp); check('structure notices a new file', rc == 1 and 'newfile.py' in o, o)
         rc, o = run(B + 'structure --draft', tmp); rc, o = run(B + 'structure', tmp); check('structure --draft fixes it', rc == 0, o)
+        time.sleep(1.2)
+        open(os.path.join(tmp, 'src/dense.js'), 'a').write('function freshOne(){return 1;}\n')
+        rc, o = run(B + 'find freshOne', tmp); check('index refreshes itself when a source file changed', '\tfn\tsrc/dense.js' in o, o)
+        os.remove(os.path.join(tmp, 'src/h1.js'))
+        rc, o = run(B + 'find only1', tmp); check('index refreshes itself when a file vanished', 'only1' not in o.split('(+')[0] or 'no symbol' in o, o)
+        rc, o = run(B + 'ready', tmp); check('ready lists what is missing', rc == 1 and 'NOT READY' in o and 'describe me' in o, o)
+        KIT = os.path.dirname(HERE)
+        if os.path.exists(os.path.join(KIT, 'install.py')) and os.path.isdir(os.path.join(KIT, 'skill')):
+            proj = os.path.join(tmp, 'proj'); os.makedirs(os.path.join(proj, 'lib'))
+            open(os.path.join(proj, 'lib/util.py'), 'w').write('"""Utils"""\ndef helper():\n    return 1\n')
+            run('git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init', proj)
+            inside = os.path.join(proj, 'Brain-kit')       # the kit cloned INSIDE the project, as a user might
+            for f in ('install.py', 'INSTALL_FOR_AI.md', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'ROADMAP.md', 'make_zip.py'):
+                if os.path.exists(os.path.join(KIT, f)): shutil.copy(os.path.join(KIT, f), os.path.join(inside if os.path.isdir(inside) else (os.makedirs(inside) or inside), f))
+            shutil.copytree(HERE, os.path.join(inside, 'brain'), ignore=shutil.ignore_patterns('__pycache__', '.cache', 'brain.json'))
+            shutil.copytree(os.path.join(KIT, 'skill'), os.path.join(inside, 'skill'))
+            rc, o = run('python3 Brain-kit/install.py . --tool auto --cleanup', proj)
+            check('install.py: INSTALL OK', rc == 0 and 'INSTALL OK' in o.splitlines()[-2], o[-300:])
+            check('install: kit folder removed', not os.path.exists(inside), o)
+            for f in ('brain/brain.py', '.claude/skills/codebase-brain/SKILL.md', 'symbols.idx', 'AI_GUIDE.md', 'STRUCTURE.md', 'CLAUDE.md', 'AGENTS.md', '.githooks/pre-commit'):
+                check('install: has ' + f, os.path.exists(os.path.join(proj, f)))
+            for f in ('INSTALL_FOR_AI.md', 'install.py', 'make_zip.py', 'ROADMAP.md', 'README.md'):
+                check('install: no kit file ' + f, not os.path.exists(os.path.join(proj, f)))
+            rc, o = run(B + 'find helper', proj); check('install: index works in the project', 'lib/util.py' in o, o)
+            home = os.path.join(tmp, 'home'); os.makedirs(home)
+            rc, o = run('HOME=%s python3 %s --global' % (home, os.path.join(KIT, 'install.py')), tmp)
+            sk = os.path.join(home, '.claude', 'skills', 'codebase-brain')
+            check('install --global: skill + bundled brain + installer', rc == 0 and all(os.path.exists(os.path.join(sk, f)) for f in ('SKILL.md', 'assets/brain/brain.py', 'scripts/install.py')), o)
+            proj2 = os.path.join(tmp, 'proj2'); os.makedirs(proj2); open(os.path.join(proj2, 'a.py'), 'w').write('def go():\n    return 2\n')
+            run('git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init', proj2)
+            rc, o = run('python3 %s %s --tool auto --no-verify' % (os.path.join(sk, 'scripts', 'install.py'), proj2), tmp)
+            check('skill alone can set up a repo (no kit needed)', rc == 0 and 'INSTALL OK' in o and os.path.exists(os.path.join(proj2, 'brain/brain.py')), o[-300:])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print('\nselftest: %s' % ('ALL PASSED' if not fails else '%d FAILED: %s' % (len(fails), ', '.join(fails))))

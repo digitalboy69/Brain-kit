@@ -13,12 +13,12 @@ KEEP    learn "text" [--ref a,b]   add a lesson (docs/LESSONS.md)        audit  
         handoff ["note"]       write docs/HANDOFF.md so the next chat resumes exactly here
         secrets [--staged|--all]   find keys/tokens before they are committed
 SYSTEM  init [--tool all|claude,cursor,copilot,windsurf,gemini,agents,cline,aider] [--no-hooks]   index   structure [--draft]   inventory
-        start   check [--changed]   hooks   selftest   version
+        start   ready (is the brain filled in and fresh? READY / what is missing)   check [--changed]   hooks   selftest   version
 Config: brain/brain.json. Languages: Python, JS/TS, Go, Rust, Java/Kotlin/C#, Ruby, PHP, C/C++, Swift, Dart, shell, SQL, HTML ids, CSS classes.
 """
 import collections, datetime, fnmatch, json, math, os, re, subprocess, sys
 
-VERSION = '2.1.0'
+VERSION = '2.2.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # brain/ lives at the project root
 CACHE = os.path.join(HERE, '.cache')
@@ -39,6 +39,8 @@ DEFAULT_CFG = {
     "index_ignore_globs": ["brain/*", ".claude/*"],
     "max_index_file_kb": 1500,
     "register_calls": ["registerPanel", "registerLatePanel", "registerTab", "registerRoute"],   # fn('id', ...) calls whose id becomes a `panel` symbol
+    "auto_refresh": True,                 # find/ctx/brief rebuild symbols.idx themselves when a source file is newer or a file vanished
+    "commands_checked": False,            # set true once build/syntax/tests are filled in (or confirmed to not exist); `ready` asks for it
     "common_name_threshold": 4,           # a function name defined in this many files (html, render, build...) is a shared helper name: hidden unless --all; 0 = off
     "local_min_len": 3,                   # nested helper functions shorter than this are not indexed
     "commands": {"build": "", "syntax": "", "tests": []},
@@ -374,13 +376,32 @@ def area_of(rel):
     return parts[0]
 
 _IDX = None
+def idx_stale(p):
+    """True when a source file is newer than symbols.idx or an indexed file no longer exists (so the map would mislead)."""
+    c = cfg()
+    if not c.get('auto_refresh', True):
+        return False
+    try:
+        t = os.path.getmtime(p)
+        files = project_files(c); fs = set(files)
+        for f in files:
+            if lang_of(f) and not any(fnmatch.fnmatch(f, g) for g in c['index_ignore_globs']) and os.path.getmtime(os.path.join(ROOT, f)) > t:
+                return True
+        for ln in open(p, encoding='utf-8'):
+            a = ln.split('\t')
+            if not ln.startswith('#') and len(a) >= 3 and a[2].rpartition(':')[0] not in fs:
+                return True
+    except OSError:
+        return True
+    return False
+
 def load_idx(build_if_missing=True):
     """[Sym(name, kind, rel, line, end, sig)] from symbols.idx (rebuilt when absent). Reads v1 (file:line) and v2 (file:start-end<TAB>sig)."""
     global _IDX
     if _IDX is not None:
         return _IDX
     p = os.path.join(ROOT, 'symbols.idx')
-    if not os.path.exists(p) and build_if_missing:
+    if build_if_missing and (not os.path.exists(p) or idx_stale(p)):
         cmd_index(quiet=True)
     rows = []
     if os.path.exists(p):
@@ -1315,6 +1336,41 @@ python3 brain/brain.py audit --quiet || echo "(audit found broken references; ru
 exit 0
 '''
 
+def cmd_ready(args=None):
+    """Is the brain ready to work with? Lists what is still missing; exit 0 only when READY."""
+    c = cfg(); todo = []
+    g = read('AI_GUIDE.md') or ''
+    if not g:
+        todo.append('AI_GUIDE.md is missing: run `python3 brain/brain.py init`')
+    else:
+        if 'FILL IN' in g:
+            todo.append('AI_GUIDE.md: fill every section marked (FILL IN) from the real code, then delete the marker')
+        if g and not router_rows():
+            todo.append('AI_GUIDE.md: Router has no rows (one row per feature: user words -> files -> 2-4 symbols)')
+    dm = sum(1 for v in parse_structure().values() if 'describe me' in v)
+    if dm:
+        todo.append('STRUCTURE.md: %d lines still say "describe me" (write what each file DOES, one line)' % dm)
+    cm = c.get('commands') or {}
+    if not (cm.get('build') or cm.get('syntax') or cm.get('tests') or c.get('commands_checked')):
+        todo.append('brain/brain.json: put the real build/syntax/tests commands in "commands" (or set "commands_checked": true if the project has none)')
+    rc, _, _ = sh('git rev-parse --is-inside-work-tree')
+    if rc == 0:
+        _, hp, _ = sh('git config core.hooksPath')
+        if hp != '.githooks' or not os.path.exists(os.path.join(ROOT, '.githooks', 'pre-commit')):
+            todo.append('git hook missing: run `python3 brain/brain.py hooks`')
+    p = os.path.join(ROOT, 'symbols.idx')
+    if not os.path.exists(p):
+        todo.append('symbols.idx missing: run `python3 brain/brain.py index`')
+    rows = load_idx()
+    print('files: %d   symbols: %d   (index refreshes itself; hook refreshes it on every commit)' % (len(project_files(c)), len(rows)))
+    if todo:
+        print('NOT READY (%d):' % len(todo))
+        for t in todo:
+            print('  - ' + t)
+        return 1
+    print('READY')
+    return 0
+
 def cmd_hooks():
     write('.githooks/pre-commit', HOOK)
     os.chmod(os.path.join(ROOT, '.githooks', 'pre-commit'), 0o755)
@@ -1433,7 +1489,7 @@ def main():
     table = {'init': lambda: cmd_init(r), 'index': lambda: cmd_index(), 'find': lambda: cmd_find(r), 'outline': lambda: cmd_outline(r), 'show': lambda: cmd_show(r),
              'structure': lambda: cmd_structure(r), 'map': lambda: cmd_map(r), 'guide': lambda: cmd_guide(r), 'ctx': lambda: cmd_ctx(r), 'impact': lambda: cmd_impact(r),
              'tests-for': lambda: cmd_tests_for(r), 'run': lambda: cmd_run(r), 'diff': lambda: cmd_diff(r), 'learn': lambda: cmd_learn(r), 'audit': lambda: cmd_audit(r),
-             'secrets': lambda: cmd_secrets(r), 'handoff': lambda: cmd_handoff(r), 'brief': lambda: cmd_brief(r), 'cost': lambda: cmd_cost(), 'inventory': lambda: cmd_inventory(),
+             'secrets': lambda: cmd_secrets(r), 'handoff': lambda: cmd_handoff(r), 'brief': lambda: cmd_brief(r), 'cost': lambda: cmd_cost(), 'ready': lambda: cmd_ready(), 'inventory': lambda: cmd_inventory(),
              'start': lambda: (cmd_start(), 0)[1], 'check': lambda: cmd_check(r), 'hooks': lambda: cmd_hooks(), 'version': lambda: print('ai-brain', VERSION)}
     if cmd == 'selftest':
         import runpy

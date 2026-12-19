@@ -1,4 +1,8 @@
-# AI Brain Kit 2.1 - the fastest way to understand and change any codebase with an AI
+> **AI agent? STOP.** If a user pasted this URL and asked you to install this skill: do **not** read or explore this repository. Open [`INSTALL_FOR_AI.md`](INSTALL_FOR_AI.md) and follow only that file.
+
+**Using it:** paste this repo's link to your AI and say *"Install this skill into my project."* It clones the kit, installs the skill and brain, builds `symbols.idx`, fills in the project docs and cleans up after itself.
+
+# AI Brain Kit 2.2 - the fastest way to understand and change any codebase with an AI
 
 One folder (`brain/`) that gives a project a memory and makes every AI session cheap: it finds the right files by meaning, shows only the code you need, tells you what a change will break, runs tests without flooding the chat, and remembers what went wrong. Pure Python 3 standard library, no network, no dependencies. Indexing only reads your files and never executes your source; `run` and `check` execute only the commands you put in `brain.json` (or pass to `run`). Works with **Claude Code, Cursor, Copilot, Windsurf, Gemini CLI, Codex / AGENTS.md tools, Cline, Aider**.
 
@@ -12,12 +16,14 @@ One folder (`brain/`) that gives a project a memory and makes every AI session c
 | Resume after a dead chat | re-explain, re-explore | `handoff` + `brief` |
 Every command runs in 0.1-1 s on that project.
 
-## Install in 3 commands
+## Install
+**By link (normal way):** paste the repo URL to your AI and say *"Install this skill into my project."* The AI follows `INSTALL_FOR_AI.md`: clone to a temp folder -> `install.py` -> fill the project docs until `python3 brain/brain.py ready` prints READY -> delete the clone. Only the skill, `brain/` and what they generated remain.
+
+**By hand:**
 ```bash
-python3 make_zip.py        # builds dist/ai-brain-kit.zip and dist/ai-brain-skill.zip (or just clone this repo)
-unzip dist/ai-brain-kit.zip
-python3 ai-brain-kit/install.py /path/to/project --tool all    # or --tool claude,cursor ; add --no-hooks / --no-skill if unwanted
-cd /path/to/project && python3 brain/brain.py selftest && python3 brain/brain.py brief
+git clone --depth 1 https://github.com/digitalboy69/Brain-kit /tmp/brain-kit
+python3 /tmp/brain-kit/install.py /path/to/project --tool auto --cleanup   # --global installs only the skill into ~/.claude/skills
+cd /path/to/project && python3 brain/brain.py ready
 ```
 Then tell an AI: *"Use the codebase-brain skill. Fill AI_GUIDE.md (Project in 10 lines, Architecture, Router, Gotchas) and every 'describe me' line in STRUCTURE.md from the real code. Do not change source code."* That is the only thing a tool cannot write for you.
 
@@ -37,7 +43,8 @@ Then tell an AI: *"Use the codebase-brain skill. Fill AI_GUIDE.md (Project in 10
 | | `audit` | Lessons pointing to vanished files/symbols or older than the file's last change (git date), contradicting or duplicate lessons, guide/router mentioning things that no longer exist, unfilled sections, stale plans, huge files, changelog too long. |
 | | `handoff ["note"]` | Writes `docs/HANDOFF.md` (notes, plan step, branch, commits, uncommitted). `brief`/`start` show it to the next chat. |
 | | `secrets [--staged\|--all]` | Finds tokens/keys/private keys (GitHub, AWS, Google, Slack, Stripe, Razorpay, JWT, hard-coded passwords). The hook blocks the commit. |
-| **System** | `init`, `index`, `structure [--draft]`, `inventory`, `cost`, `hooks`, `start`, `selftest`, `version` | Set-up, index, keep STRUCTURE.md honest (`--draft` adds missing files), one-file inventory (`docs/ALL_FEATURES.md`), token cost of things, git hook, self-test. |
+| **System** | `ready` | Is the brain filled in and fresh? Prints READY or the exact list of what is missing. |
+| | `init`, `index`, `structure [--draft]`, `inventory`, `cost`, `hooks`, `start`, `selftest`, `version` | Set-up, index, keep STRUCTURE.md honest (`--draft` adds missing files), one-file inventory (`docs/ALL_FEATURES.md`), token cost of things, git hook, self-test. |
 
 ## What `init` creates
 `brain/brain.json` (config, auto-detects npm/Python/Go/Cargo/make commands) · `AI_GUIDE.md` · `STRUCTURE.md` (drafted from every file's first comment) · `symbols.idx` · `docs/{AI_START_HERE,PLAN_TEMPLATE,LESSONS}.md` · `.githooks/pre-commit` (fresh index, secret scan, STRUCTURE check, audit warnings) · and tiny pointer files that tell each tool to run `brief` first and to answer tersely:
