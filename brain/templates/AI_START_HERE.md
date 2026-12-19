@@ -12,5 +12,11 @@
 6. Commit with the attribution lines, rebase, push, verify the remote. UI changes: screenshots first, wait for approval.
 7. Reply: what changed / what could not be verified / what the owner must decide.
 
+## Self-improvement loop (this is how the brain gets better the more you use it)
+- A command failed and you fixed it, or you made a mistake: `learn "what broke -> the fix" --ref file --test testfile` (one line; `audit` flags it when the file or test vanishes).
+- You ran the same command 3 times: `recipe add NAME "cmd" --note why --test file`, then `do NAME` (names are listed in `brief`).
+- `ctx` or `find` pointed at the wrong file: `bench add "the words the user used" right/file`; `bench` shows hit@1/hit@5 and prints the Router row that fixes each miss.
+- End of every task: `retro` (local log only): mistakes not yet recorded, repeated commands, find misses, token-heavy commands. Act on what it lists, then `audit`.
+
 ## Lessons learned (add a line every time something cost time)
 -

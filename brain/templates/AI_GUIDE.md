@@ -30,7 +30,7 @@ You are working on **{{PROJECT}}**. File types here: {{TOP_TYPES}}. This file te
 7. **Terse output:** no narration ("let me check..."), no recap of what you just did, no asking permission for obvious steps, code/diff first. Final reply = what changed / what could not be verified / what the owner must decide.
 8. Do not spawn sub-agents or search the web for things this file already answers. Ambiguous and cheap to redo: pick the most reasonable reading and say which; ask only for expensive or irreversible choices.
 9. Whenever you add/rename/move/delete a file or add a feature, update `STRUCTURE.md` in the same change (`diff` lists new files not yet described; the pre-commit hook enforces it).
-10. Something cost you time? `learn "..." --ref file`. Work unfinished? `handoff "state"`. Done? one changelog line in section 7 + `check`.
+10. Something cost you time? `learn "what broke -> fix" --ref file --test testfile`. End of task? `retro` (it lists your mistakes, commands repeated 3x -> `recipe add`, find misses -> Router row / `bench add`). A saved command? `do NAME`. Work unfinished? `handoff "state"`. Done? one changelog line in section 7 + `check`.
 
 ## 1. Architecture in 10 lines  (FILL IN)
 -
@@ -49,7 +49,8 @@ You are working on **{{PROJECT}}**. File types here: {{TOP_TYPES}}. This file te
 | Run something, see only failures | `run "<cmd>"` |
 | What did I change? | `diff` (`--hunks`) |
 | Everything (index, structure, secrets, build, syntax, tests; `--changed` = only relevant tests) | `check [--changed]` |
-| Keep memory true | `learn "..." --ref x` / `audit` / `handoff "note"` / `structure --draft` |
+| Keep memory true | `learn "..." --ref x --test t` / `audit` / `handoff "note"` / `structure --draft` |
+| Get better with use | `retro` / `recipe add NAME "cmd"` + `do NAME` / `bench add "words" file` + `bench` |
 | One-file inventory of the whole project | `inventory` -> `docs/ALL_FEATURES.md` |
 (all start with `python3 brain/brain.py`)
 | Build / test the project | (fill in; also put them in `brain/brain.json` "commands") |

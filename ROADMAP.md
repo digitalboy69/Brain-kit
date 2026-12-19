@@ -20,9 +20,13 @@ Running the new indexer on an uploaded real repo found three bugs the synthetic 
 - The common-name rule can hide a legitimately repeated name (`init`); `find` always prints how many were hidden.
 - `impact` is still text-based.
 
+## Done since (v2.2 / v2.3)
+- Freshness guard (index refreshes itself), `ready`, install-by-link.
+- Self-improvement loop: usage log -> `retro`; `learn --test`; `recipe`/`do`; `bench` (hit@1/hit@5 + the Router row that fixes a miss).
+
 ## Next, in order of payoff
-1. **Retrieval benchmark.** A file of (question -> expected file/symbol) pairs per project and a `bench` command printing hit@1/hit@5 for `ctx`/`find`. Without it, every "improvement" is an opinion. Seed it from `Test/`.
-2. **Freshness guard.** `brief` compares source mtimes with `symbols.idx` and reindexes (or warns) itself; a stale map is the quiet failure.
+1. **Auto-propose Router rows** from bench misses and `find` misses (today it prints the row; a human/AI pastes it).
+2. **Lesson regression runner:** `recheck` runs every lesson's `--test` and reports which mistakes have come back.
 3. **Real call graph where cheap.** Python `ast` (stdlib) for `impact`: exact callers/importers. JS: resolve `import`/`require` paths. Keep the text fallback.
 4. **UI vocabulary command.** `ui` -> panels, token families, unused tokens, classes with no CSS: purpose-built for design overhauls.
 5. **Measured savings.** Log tokens in/out per command to `.cache/usage.jsonl`; `cost --report` shows real savings, not one project's estimate.

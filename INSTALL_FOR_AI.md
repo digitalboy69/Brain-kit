@@ -48,6 +48,9 @@ Gather facts with `python3 brain/brain.py inventory`, `map <DIR>`, `outline FILE
 ## Step 7 - report (max 6 lines)
 Installed: yes/no · tools wired · files / symbols indexed · what you filled in · anything you could not determine (ASK the user only about that) · "files are not committed; review and commit when you like".
 
+## Self-improvement (installed with the skill; nothing for you to set up now)
+From now on, in the project: mistakes -> `learn`, repeated commands -> `recipe add`, wrong `ctx` hits -> `bench add`, end of task -> `retro`. Details in the skill.
+
 ## symbols.idx stays fresh by itself
 `find`, `ctx`, `brief` rebuild it when a source file is newer; the pre-commit hook rebuilds it on every commit. By hand: `python3 brain/brain.py index`.
 

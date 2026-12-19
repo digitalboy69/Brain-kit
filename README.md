@@ -66,6 +66,15 @@ Per project it is installed automatically. For all your projects / claude.ai: up
 ## Config (`brain/brain.json`)
 `commands.build|syntax|tests[]` · `test_cmd` (template with `{test}`) · `ignore_dirs` · `ignore_globs` · `structure_ignore` · `index_ignore_globs` · `plans_glob` · `main_branch`. List settings are merged with the defaults, so upgrading never loses a built-in ignore.
 
+## Self-improvement (gets sharper and cheaper with use)
+| Command | What it does |
+|---|---|
+| `retro` | Reads the local usage log: mistakes you fixed but did not record, commands repeated 3x, `find` misses, token-heavy commands. Prints the exact next command for each. |
+| `learn "broke -> fix" --ref F --test T` | One-line lesson with the test file that proves it; `audit` flags it when F or T disappears. |
+| `recipe add NAME "cmd" --note why --test T` / `do NAME` / `recipe list` | Turn a repeated command into one word (listed in `brief`). Secrets are refused. |
+| `bench add "words" file` / `bench` | A small query -> file list (`docs/BENCH.tsv`); `bench` prints hit@1 / hit@5 for `ctx` and the Router row that fixes each miss. |
+The log is `brain/.cache/usage.jsonl`: local, git-ignored, never sent anywhere (`"telemetry": false` in `brain.json` turns it off).
+
 ## The symbol index (`symbols.idx`, format v2)
 `name<TAB>kind<TAB>file:start-end<TAB>(params)`. Kinds: `fn class const type id` plus, for JS/TS, `global` (`window.X = ...`, `var X = window.X = ...`), `obj` (namespace objects such as `const Env = {...}`), `panel` (ids passed to `register_calls` such as `registerLatePanel('id')`), and for CSS `class` and `token` (`--custom-property`, with `used xN` / `unused`). Short generic helper names nested inside functions (`html`, `build`, `toast`; camelCase names like `buildReport` stay visible), and function names defined in many files (`common_name_threshold`, default 4: `render`, `open`...), are stored as `local`: hidden from `find`, `outline` and `ctx` unless you pass `--all`. `map DIR` prints CSS families (`.panel-*`, `--accent-*`). Old v1 indexes (`file:line`) still load. Config keys: `register_calls`, `local_min_len`, `common_name_threshold`.
 

@@ -3,7 +3,7 @@ name: codebase-brain
 description: Use for any multi-file work in a codebase (starting, continuing, finishing, onboarding, mapping a repo). Orient with `python3 brain/brain.py brief "<task>"` (~600 tokens), navigate with ctx/find/outline/show/impact instead of reading files, run tests through `run`, keep lessons, handoff and STRUCTURE.md true, and set the brain up in a new repo (`init`). Skip for a trivial one-file edit.
 ---
 
-# Codebase Brain (v2.2)
+# Codebase Brain (v2.3)
 
 The brain = `AI_GUIDE.md` (rules, router, changelog) + `STRUCTURE.md` (every file, one line) + `symbols.idx` (symbol -> file:start-end + params; globals, panels, CSS tokens; nested/common helpers hidden unless `--all`) + `docs/LESSONS.md` + `docs/HANDOFF.md` + `brain/brain.py` (the tool). Goal: **least tokens, most accuracy**. Reading AI_GUIDE+STRUCTURE whole costs 10-50k tokens; `brief` costs ~600-900.
 
@@ -30,7 +30,14 @@ No narration ("let me check..."). No recap of what you just did. No asking permi
 2. `python3 brain/brain.py ready` -> do what it lists until it prints READY: fill AI_GUIDE.md (every bullet of Project in 10 lines + the `(FILL IN)` sections: Architecture in 10 lines, **Router**: one row per feature, user words -> files -> 2-4 symbols, Gotchas) and delete the marker; replace every "describe me" in STRUCTURE.md (what the file DOES, one line); put real build/syntax/test commands in `brain/brain.json` -> `commands` (+ `test_cmd` with `{test}`), or set `commands_checked`.
 3. `python3 brain/brain.py audit` has no ERROR. Do not change source code. Commit only if asked.
 
-## 4. Quality bar
+## 4. Self-improvement loop (every task, cheap, compounding)
+- **Mistake or failed command you then fixed** -> `learn "what broke -> the fix" --ref file --test testfile` (one line; `audit` flags it when the file/test vanishes).
+- **Same command 3x** -> `recipe add NAME "cmd" --note why --test file`; use `do NAME` afterwards (names are in `brief`: one word instead of a long command).
+- **`ctx`/`find` pointed at the wrong file** -> `bench add "the user's words" right/file`; `bench` prints hit@1/hit@5 and the exact Router row that fixes each miss. Accuracy only rises if misses are written down.
+- **End of task** -> `retro` (local log `brain/.cache/usage.jsonl`, never sent): unrecorded mistakes, repeated commands, find misses, token-heavy commands (`ctx --max 600`, `show --lines N`). Act on it, then `audit`.
+- Keep notes tiny (one line, one path). Never store secrets in lessons or recipes (recipes refuse them).
+
+## 5. Quality bar
 - Router rows use the user's words ("PDF export fails"), not jargon. STRUCTURE lines say what a file DOES. A lesson = what went wrong + the fix + `--ref` to the file/symbol (so `audit` can tell when it goes stale).
 - Never put secrets, tokens or personal data in any brain file.
 

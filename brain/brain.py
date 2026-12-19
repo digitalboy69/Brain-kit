@@ -13,12 +13,12 @@ KEEP    learn "text" [--ref a,b]   add a lesson (docs/LESSONS.md)        audit  
         handoff ["note"]       write docs/HANDOFF.md so the next chat resumes exactly here
         secrets [--staged|--all]   find keys/tokens before they are committed
 SYSTEM  init [--tool all|claude,cursor,copilot,windsurf,gemini,agents,cline,aider] [--no-hooks]   index   structure [--draft]   inventory
-        start   ready (is the brain filled in and fresh? READY / what is missing)   check [--changed]   hooks   selftest   version
+        start   ready (is the brain filled in and fresh? READY / what is missing)   retro (what to learn: mistakes, repeats, misses, token hogs)   recipe / do (named commands)   bench (does ctx find the right file?)   check [--changed]   hooks   selftest   version
 Config: brain/brain.json. Languages: Python, JS/TS, Go, Rust, Java/Kotlin/C#, Ruby, PHP, C/C++, Swift, Dart, shell, SQL, HTML ids, CSS classes.
 """
-import collections, datetime, fnmatch, json, math, os, re, subprocess, sys
+import collections, contextlib, datetime, fnmatch, io, json, math, os, re, subprocess, sys, time
 
-VERSION = '2.2.0'
+VERSION = '2.3.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # brain/ lives at the project root
 CACHE = os.path.join(HERE, '.cache')
@@ -39,6 +39,7 @@ DEFAULT_CFG = {
     "index_ignore_globs": ["brain/*", ".claude/*"],
     "max_index_file_kb": 1500,
     "register_calls": ["registerPanel", "registerLatePanel", "registerTab", "registerRoute"],   # fn('id', ...) calls whose id becomes a `panel` symbol
+    "telemetry": True,                    # local usage log (brain/.cache/usage.jsonl, git-ignored, never sent) that feeds `retro`
     "auto_refresh": True,                 # find/ctx/brief rebuild symbols.idx themselves when a source file is newer or a file vanished
     "commands_checked": False,            # set true once build/syntax/tests are filled in (or confirmed to not exist); `ready` asks for it
     "common_name_threshold": 4,           # a function name defined in this many files (html, render, build...) is a shared helper name: hidden unless --all; 0 = off
@@ -484,6 +485,7 @@ def cmd_find(args):
         print('%s\t%s\t%s' % (r.name, r.kind, fmt_loc(r)) + ('\t' + r.sig if r.sig else ''))
     hidden = [r for r in allrows if r.kind == 'local' and r.name.lower() == q] if not show_all else []
     if not hits:
+        _EXTRA['miss'] = args[0]
         print('no symbol like "%s". Try: ctx "words about it"  (finds by meaning), or grep inside one folder.' % args[0])
     elif len(ex + pre + sub) > 30:
         print('... more; use a longer name')
@@ -706,7 +708,8 @@ def parse_lessons():
     for i, ln in enumerate(read('docs/LESSONS.md').split('\n'), 1):
         m = re.match(r'^- \[(\d{4}-\d{2}-\d{2})\]\s*(.*?)(?:\s+—\s+refs:\s*(.*))?$', ln)
         if m:
-            out.append({'line': i, 'date': m.group(1), 'text': m.group(2).strip(), 'refs': [r.strip() for r in (m.group(3) or '').split(',') if r.strip()]})
+            txt = m.group(2).strip(); tm = re.search(r'\s+—\s+test:\s*(\S+)', txt)
+            out.append({'line': i, 'date': m.group(1), 'text': re.sub(r'\s+—\s+test:\s*\S+', '', txt), 'test': tm.group(1) if tm else '', 'refs': [r.strip() for r in (m.group(3) or '').split(',') if r.strip()]})
     return out
 
 def router_rows():
@@ -807,6 +810,8 @@ def cmd_ctx(args):
             if hit:
                 scored.append((sum(math.log(1 + N / (1 + df.get(t, 0))) for t in hit) / len(q), rel))
     scored.sort(key=lambda x: (-x[0], x[1]))
+    global _LAST_RANK
+    _LAST_RANK = [r for _, r in scored]
     top = [r for _, r in scored[:8]]
     st = parse_structure()
     out = ['ctx: "%s"   words: %s' % (task[:80], ' '.join(q[:10]))]
@@ -989,6 +994,7 @@ def cmd_run(args):
     full = out + ('\n' + err if err else '')
     os.makedirs(CACHE, exist_ok=True)
     open(os.path.join(CACHE, 'last_run.log'), 'w', encoding='utf-8').write('$ %s\nexit=%d\n%s\n' % (cmd, rc, full))
+    _EXTRA.update(run=cmd[:200], err=first_error(full) if rc != 0 else '')
     lines, n = compress(full, rc, maxn)
     print('exit=%d  %d lines -> %d shown  (full: brain/.cache/last_run.log; grep it)' % (rc, n, len(lines)))
     print('\n'.join(lines))
@@ -1033,17 +1039,18 @@ def cmd_diff(args):
 # ------------------------------------------------------------------ lessons / audit
 def cmd_learn(args):
     refs = ''
+    test, args = pop_flag(args, '--test')
     if '--ref' in args:
         i = args.index('--ref'); refs = args[i + 1]; args = args[:i] + args[i + 2:]
     text = ' '.join(args).strip()
     if not text:
-        print('usage: learn "what cost you time and the fix" [--ref path,symbol]'); return 2
+        print('usage: learn "what cost you time and the fix" [--ref path,symbol] [--test path/to/test::name]'); return 2
     p = 'docs/LESSONS.md'
     head = '# LESSONS (each cost time once). One line each; `audit` flags lines whose files or symbols changed or vanished.\nFormat: `- [date] lesson - refs: path, symbol`\n\n'
     cur = read(p) or head
     if text.lower() in cur.lower():
         print('lesson already recorded'); return 0
-    line = '- [%s] %s%s' % (today(), text, (' — refs: ' + ', '.join(r.strip() for r in refs.split(',') if r.strip())) if refs else '')
+    line = '- [%s] %s%s%s' % (today(), text, (' — test: ' + test) if test else '', (' — refs: ' + ', '.join(r.strip() for r in refs.split(',') if r.strip())) if refs else '')
     write(p, cur.rstrip('\n') + '\n' + line + '\n')
     print('learned: ' + line[:160])
     return 0
@@ -1098,6 +1105,19 @@ def cmd_audit(args):
         for t, body in guide_sections():
             if t.startswith('7') and len([x for x in body.split('\n') if x.startswith('- ')]) > 30:
                 W.append('changelog (section 7) has over 30 lines: merge the old ones')
+    for l in ls:
+        if l.get('test') and l['test'].split('::')[0] not in files:
+            E.append('lesson (line %d) names a test that no longer exists: %s' % (l['line'], l['test']))
+    for n, v in load_recipes().items():
+        t = (v.get('test') or '').split('::')[0]
+        if t and t not in files:
+            W.append('recipe "%s" names a test file that no longer exists: %s' % (n, t))
+        m = re.search(r'(?:python3?|node|bash|sh)\s+(\S+\.(?:py|js|sh))', v['cmd'])
+        if m and not os.path.exists(os.path.join(ROOT, m.group(1))):
+            W.append('recipe "%s" runs %s which does not exist' % (n, m.group(1)))
+    for q, pth in bench_rows():
+        if pth not in files:
+            W.append('docs/BENCH.tsv points to a file that no longer exists: %s' % pth)
     st = parse_structure()
     dm = sum(1 for s in st.values() if 'describe me' in s)
     if dm:
@@ -1225,7 +1245,8 @@ def cmd_brief(args):
     out.append('PROJECT: ' + (proj.replace('\n', '\n  ') if proj else '(AI_GUIDE.md "Project in 10 lines" is empty: fill it from the code, it is the most valuable section)'))
     out += ['', 'LOOP: plan in docs/ -> rebase on origin/%s -> research (2 sources) -> own file + test -> `check` -> STRUCTURE.md + changelog + `learn` -> commit, rebase, push -> UI: screenshots, wait for OK.' % c['main_branch'],
             'TOOLS: ctx "task" | find | show | outline | impact | tests-for | map DIR | guide SEC | run "cmd" | diff | learn | audit | handoff | secrets',
-            'NEVER read AI_GUIDE.md / STRUCTURE.md / symbols.idx / generated or built files whole.', '']
+            'NEVER read AI_GUIDE.md / STRUCTURE.md / symbols.idx / generated or built files whole.',
+            'SELF-IMPROVE: mistake -> `learn "what broke -> fix" --ref F --test T` | same command 3x -> `recipe add` | ctx pointed at the wrong file -> `bench add` | end of task -> `retro`'] + (['RECIPES (`do NAME`): ' + ', '.join(sorted(load_recipes()))] if load_recipes() else []) + ['']
     out += cmd_start(quiet=True)
     for t, body in guide_sections():
         if t.startswith('7'):
@@ -1336,6 +1357,205 @@ python3 brain/brain.py audit --quiet || echo "(audit found broken references; ru
 exit 0
 '''
 
+# ------------------------------------------------------------------ self-improvement: usage log, retro, recipes, bench
+class _Tee:
+    def __init__(self, w):
+        self.w, self.n = w, 0
+    def write(self, x):
+        self.n += len(x); return self.w.write(x)
+    def flush(self):
+        self.w.flush()
+    def __getattr__(self, k):
+        return getattr(self.w, k)
+
+_EXTRA = {}
+_LAST_RANK = []
+NOLOG = ('selftest', 'version', 'retro', 'help')
+
+def log_usage(cmd, args, out_chars, rc, ms):
+    """One local JSON line per command (brain/.cache/usage.jsonl, git-ignored, never sent anywhere): feeds `retro`."""
+    try:
+        if not cfg().get('telemetry', True):
+            return
+        os.makedirs(CACHE, exist_ok=True); p = os.path.join(CACHE, 'usage.jsonl')
+        rec = {'t': int(time.time()), 'cmd': cmd, 'a': ' '.join(args)[:100], 'out': out_chars, 'rc': rc, 'ms': ms}
+        rec.update(_EXTRA)
+        with open(p, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(rec) + '\n')
+        if os.path.getsize(p) > 400000:
+            keep = open(p, encoding='utf-8').read().split('\n')[-1500:]
+            open(p, 'w', encoding='utf-8').write('\n'.join(keep))
+    except Exception:
+        pass
+
+def read_usage():
+    rows = []
+    try:
+        for ln in open(os.path.join(CACHE, 'usage.jsonl'), encoding='utf-8'):
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    return rows
+
+def first_error(full):
+    ls = [l.strip() for l in full.split('\n') if l.strip()]
+    for l in ls:
+        if re.search(r'(?i)\b(error|failed|failure|exception|assert\w*|traceback|not found|cannot|undefined)\b', l):
+            return l[:160]
+    return ls[-1][:160] if ls else ''
+
+HOG_ADVICE = {'ctx': 'pass --max 600', 'show': 'use --lines N', 'outline': 'use `find NAME` instead', 'map': 'map a sub-folder', 'run': 'lower --max, then grep brain/.cache/last_run.log'}
+
+def cmd_retro(args):
+    """What to learn from this working window: mistakes to record, commands worth turning into recipes, find misses, token hogs."""
+    p = os.path.join(CACHE, 'usage.jsonl')
+    if '--clear' in args:
+        if os.path.exists(p):
+            os.remove(p)
+        print('retro: usage log cleared'); return 0
+    rows = read_usage()
+    if not rows:
+        print('retro: nothing recorded yet (it fills as brain.py is used in this checkout)'); return 0
+    out = ['retro: %d commands, ~%d tokens of brain output (local log brain/.cache/usage.jsonl, never sent anywhere)' % (len(rows), sum(r.get('out', 0) for r in rows) // 4)]
+    flagged = False
+    lessons = ' '.join(l['text'].lower() for l in parse_lessons())
+    runs = [r for r in rows if r.get('run')]
+    by = collections.OrderedDict()
+    for r in runs:
+        by.setdefault(r['run'], []).append(r)
+    fixed, still = [], []
+    for cmd, rs in by.items():
+        bad = [x for x in rs if x.get('rc', 0) != 0]
+        if bad:
+            err = bad[-1].get('err', '')
+            if err and err.lower()[:40] in lessons:
+                continue
+            (fixed if rs[-1].get('rc', 0) == 0 else still).append((cmd, err))
+    for cmd, err in fixed[:4]:
+        out.append('MISTAKE (failed, then passed): %s  ->  %s' % (cmd[:70], err[:90])); flagged = True
+    if fixed:
+        out.append('  -> record each: python3 brain/brain.py learn "<what broke> -> <the fix>" --ref <file> [--test <test file>]')
+    for cmd, err in still[:3]:
+        out.append('STILL FAILING: %s  ->  %s' % (cmd[:70], err[:90])); flagged = True
+    have = {v.get('cmd') for v in load_recipes().values()}
+    for cmd, n in collections.Counter(r['run'] for r in runs).most_common(3):
+        if n >= 3 and cmd not in have:
+            out.append('REPEATED %dx: %s' % (n, cmd[:80]))
+            out.append('  -> one word from now on: python3 brain/brain.py recipe add <name> "%s" --note "<why>" [--test <file>]' % cmd[:60]); flagged = True
+    for q, n in collections.Counter(r['miss'] for r in rows if r.get('miss')).most_common(3):
+        if n >= 2:
+            out.append('find "%s" found nothing %dx  ->  Router row / STRUCTURE.md line for it, or `bench add "%s" <file>`' % (q, n, q)); flagged = True
+    per = collections.defaultdict(lambda: [0, 0])
+    for r in rows:
+        per[r['cmd']][0] += 1; per[r['cmd']][1] += r.get('out', 0)
+    top = sorted(per.items(), key=lambda kv: -kv[1][1])[:3]
+    out.append('TOKENS by command: ' + ', '.join('%s %dx ~%dt' % (k, v[0], v[1] // 4) for k, v in top))
+    for k, v in top:
+        if v[0] >= 2 and v[1] / v[0] / 4 > 1200 and k in HOG_ADVICE:
+            out.append('HEAVY: `%s` averages ~%d tokens  ->  %s' % (k, v[1] // v[0] // 4, HOG_ADVICE[k])); flagged = True
+    if not flagged:
+        out.append('nothing to improve right now')
+    out.append('then: audit   |   `retro --clear` starts a fresh window')
+    print('\n'.join(out)); return 0
+
+def recipes_path():
+    return os.path.join(HERE, 'recipes.json')
+
+def load_recipes():
+    try:
+        return json.load(open(recipes_path(), encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+def pop_flag(args, name):
+    if name in args:
+        i = args.index(name)
+        return args[i + 1] if i + 1 < len(args) else '', args[:i] + args[i + 2:]
+    return '', args
+
+def cmd_recipe(args):
+    """recipe list | add NAME "cmd" [--note why] [--test file] | rm NAME   (a recipe = a command used again and again, run with `do NAME`)"""
+    sub = args[0] if args else 'list'; a = args[1:]; r = load_recipes()
+    if sub == 'list':
+        if not r:
+            print('no recipes yet. When a command repeats 3x, `retro` suggests one.'); return 0
+        for n, v in sorted(r.items()):
+            print('%-16s %s%s%s   (used %dx)' % (n, v['cmd'], ('  # ' + v['note']) if v.get('note') else '', ('  [test: %s]' % v['test']) if v.get('test') else '', v.get('uses', 0)))
+        return 0
+    if sub == 'rm':
+        if a and a[0] in r:
+            del r[a[0]]; json.dump(r, open(recipes_path(), 'w', encoding='utf-8'), indent=2, sort_keys=True); print('removed', a[0]); return 0
+        print('no such recipe'); return 1
+    if sub == 'add':
+        note, a = pop_flag(a, '--note'); test, a = pop_flag(a, '--test')
+        if len(a) < 2:
+            print('usage: recipe add NAME "command" [--note why] [--test path]'); return 2
+        name, cmd = a[0], ' '.join(a[1:])
+        if not re.fullmatch(r'[a-z][a-z0-9-]{1,30}', name):
+            print('name: lowercase letters, digits, dashes (2-31 chars)'); return 2
+        if any(re.search(rx, cmd) for _, rx in SECRET_PATTERNS):
+            print('refused: the command contains something that looks like a secret'); return 1
+        if test and not os.path.exists(os.path.join(ROOT, test.split('::')[0])):
+            print('test file not found: ' + test); return 1
+        r[name] = {'cmd': cmd, 'note': note, 'test': test, 'added': today(), 'uses': r.get(name, {}).get('uses', 0)}
+        json.dump(r, open(recipes_path(), 'w', encoding='utf-8'), indent=2, sort_keys=True)
+        print('recipe saved: `do %s` runs  %s' % (name, cmd)); return 0
+    print('usage: recipe list | add NAME "cmd" [--note why] [--test file] | rm NAME'); return 2
+
+def cmd_do(args):
+    r = load_recipes()
+    if not args or args[0] not in r:
+        print('usage: do NAME [args]   (recipes: %s)' % (', '.join(sorted(r)) or 'none yet')); return 2
+    v = r[args[0]]; extra = ' '.join(args[1:])
+    cmd = v['cmd'].replace('{args}', extra) if '{args}' in v['cmd'] else (v['cmd'] + (' ' + extra if extra else ''))
+    v['uses'] = v.get('uses', 0) + 1
+    json.dump(r, open(recipes_path(), 'w', encoding='utf-8'), indent=2, sort_keys=True)
+    print('do %s: %s' % (args[0], cmd))
+    return cmd_run([cmd])
+
+def bench_rows():
+    out = []
+    for ln in (read('docs/BENCH.tsv') or '').split('\n'):
+        if ln.strip() and not ln.startswith('#') and '\t' in ln:
+            q, _, p = ln.partition('\t'); out.append((q.strip(), p.strip()))
+    return out
+
+def cmd_bench(args):
+    """bench add "words you would say" path   |   bench   -> does `ctx` rank the right file in its top 5? (hit@1 / hit@5)"""
+    global _LAST_RANK
+    if args and args[0] == 'add':
+        if len(args) < 3:
+            print('usage: bench add "words you would say" path/to/the/right/file'); return 2
+        q, pth = args[1], args[2]
+        if pth not in project_files():
+            print('not a project file: ' + pth); return 1
+        cur = read('docs/BENCH.tsv') or '# query<TAB>the file `ctx` must rank in its top 5. `python3 brain/brain.py bench` prints the hit rate. Add a line whenever ctx pointed at the wrong file.\n'
+        line = '%s\t%s' % (q, pth)
+        if line in cur:
+            print('already in bench'); return 0
+        write('docs/BENCH.tsv', cur.rstrip('\n') + '\n' + line + '\n'); print('bench: added'); return 0
+    rows = bench_rows()
+    if not rows:
+        print('bench: empty. Add pairs: bench add "words you would say" path/to/the/right/file'); return 0
+    h1 = h5 = 0; miss = []
+    for q, pth in rows:
+        _LAST_RANK = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_ctx([q])
+        rk = _LAST_RANK; pos = rk.index(pth) + 1 if pth in rk else 0
+        h1 += pos == 1; h5 += 1 <= pos <= 5
+        if not 1 <= pos <= 5:
+            miss.append((q, pth, pos, rk[0] if rk else 'nothing'))
+    n = len(rows)
+    print('bench: %d queries   hit@1 %d%%   hit@5 %d%%' % (n, 100 * h1 // n, 100 * h5 // n))
+    for q, pth, pos, got in miss:
+        print('MISS "%s": wanted %s (rank %s), got %s' % (q, pth, pos or 'none', got))
+        print('  -> add a Router row  | %s | `%s` | <2-4 symbols> |  to AI_GUIDE.md, or a clearer STRUCTURE.md line for it; then re-run bench' % (q, pth))
+    return 1 if miss else 0
+
 def cmd_ready(args=None):
     """Is the brain ready to work with? Lists what is still missing; exit 0 only when READY."""
     c = cfg(); todo = []; note = ''
@@ -1392,7 +1612,8 @@ def pointer_text(project):
 4. Output rules (terse): no narration ("let me check..."), no recap of what you just did, no permission-seeking for obvious steps, code/diff first.
    Final reply = what changed / what could not be verified / what the owner must decide.
 5. Finish: python3 brain/brain.py check --changed ; update STRUCTURE.md for added/moved files ; add a changelog line (AI_GUIDE section 7) ;
-   python3 brain/brain.py learn "what cost time" --ref file ; python3 brain/brain.py handoff "state" if the work is unfinished.
+   python3 brain/brain.py retro  (then: learn "what broke -> fix" --ref file --test testfile | recipe add NAME "cmd" for a command used 3x | bench add "words" file when ctx missed) ;
+   python3 brain/brain.py handoff "state" if the work is unfinished.
 6. Before you commit: python3 brain/brain.py secrets --staged . Rebase on the base branch before every push. UI changes: screenshots first, wait for approval.
 ''' % project
 
@@ -1493,13 +1714,20 @@ def main():
     table = {'init': lambda: cmd_init(r), 'index': lambda: cmd_index(), 'find': lambda: cmd_find(r), 'outline': lambda: cmd_outline(r), 'show': lambda: cmd_show(r),
              'structure': lambda: cmd_structure(r), 'map': lambda: cmd_map(r), 'guide': lambda: cmd_guide(r), 'ctx': lambda: cmd_ctx(r), 'impact': lambda: cmd_impact(r),
              'tests-for': lambda: cmd_tests_for(r), 'run': lambda: cmd_run(r), 'diff': lambda: cmd_diff(r), 'learn': lambda: cmd_learn(r), 'audit': lambda: cmd_audit(r),
-             'secrets': lambda: cmd_secrets(r), 'handoff': lambda: cmd_handoff(r), 'brief': lambda: cmd_brief(r), 'cost': lambda: cmd_cost(), 'ready': lambda: cmd_ready(), 'inventory': lambda: cmd_inventory(),
+             'secrets': lambda: cmd_secrets(r), 'handoff': lambda: cmd_handoff(r), 'brief': lambda: cmd_brief(r), 'cost': lambda: cmd_cost(), 'ready': lambda: cmd_ready(), 'retro': lambda: cmd_retro(r), 'recipe': lambda: cmd_recipe(r), 'do': lambda: cmd_do(r), 'bench': lambda: cmd_bench(r), 'inventory': lambda: cmd_inventory(),
              'start': lambda: (cmd_start(), 0)[1], 'check': lambda: cmd_check(r), 'hooks': lambda: cmd_hooks(), 'version': lambda: print('ai-brain', VERSION)}
     if cmd == 'selftest':
         import runpy
         return runpy.run_path(os.path.join(HERE, 'selftest.py'), run_name='__main__').get('RESULT', 0)
     if cmd in table:
-        return table[cmd]()
+        t0 = time.time(); tee = _Tee(sys.stdout); sys.stdout = tee; rc = 1
+        try:
+            rc = table[cmd]() or 0
+            return rc
+        finally:
+            sys.stdout = tee.w
+            if cmd not in NOLOG:
+                log_usage(cmd, r, tee.n, rc, int((time.time() - t0) * 1000))
     print(__doc__); return 0
 
 if __name__ == '__main__':
