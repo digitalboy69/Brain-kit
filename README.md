@@ -2,9 +2,11 @@
 
 **Using it:** paste this repo's link to your AI and say *"Install this skill into my project."* It clones the kit, installs the skill and brain, builds `symbols.idx`, fills in the project docs and cleans up after itself.
 
-# AI Brain Kit 2.2 - the fastest way to understand and change any codebase with an AI
+Full reference for every file, command, config key, format and known limit: [`DOCUMENTATION.md`](DOCUMENTATION.md).
 
-One folder (`brain/`) that gives a project a memory and makes every AI session cheap: it finds the right files by meaning, shows only the code you need, tells you what a change will break, runs tests without flooding the chat, and remembers what went wrong. Pure Python 3 standard library, no network, no dependencies. Indexing only reads your files and never executes your source; `run` and `check` execute only the commands you put in `brain.json` (or pass to `run`). Works with **Claude Code, Cursor, Copilot, Windsurf, Gemini CLI, Codex / AGENTS.md tools, Cline, Aider**.
+# AI Brain Kit 2.3 - the fastest way to understand and change any codebase with an AI
+
+One folder (`brain/`) that gives a project a memory and makes every AI session cheap: it finds the right files by meaning, shows only the code you need, tells you what a change will break, runs tests without flooding the chat, and remembers what went wrong. Pure Python 3 standard library, no dependencies, no network calls of its own (`start`, `brief` and `handoff` run `git fetch origin` to see whether you are behind). Indexing only reads your files and never executes your source; `run`, `check` and `do` execute only the commands you put in `brain.json`, in recipes, or pass to `run`. Works with **Claude Code, Cursor, Copilot, Windsurf, Gemini CLI, Codex / AGENTS.md tools, Cline, Aider**.
 
 ## Why it saves tokens (measured on a real 588-file, 2.1M-token project)
 | Moment | Without | With the brain |

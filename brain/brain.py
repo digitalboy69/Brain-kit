@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""AI BRAIN 2.0 - a memory + token-saver for any codebase. Pure Python 3.8+ standard library. No network. Never runs your code.
+"""AI BRAIN 2.3 - a memory + token-saver for any codebase. Pure Python 3.8+ standard library. Makes no network calls itself (start/brief/handoff run `git fetch origin`).
+Never executes your project's source; run / check / do execute only the commands you configure or pass in.
 
 START   brief ["task words"]   the ONE command to begin a session: terse rules + project + status + handoff (+ task context). ~600 tokens.
 FIND    ctx "task"             task-aware retrieval: the files, symbols, tests, lessons and router rows for what you are about to do
@@ -9,7 +10,7 @@ FIND    ctx "task"             task-aware retrieval: the files, symbols, tests, 
 IMPACT  impact NAME            who calls / imports it, which tests, blast radius      tests-for FILE|NAME   tests that cover it
 RUN     run "cmd" [--max N]    run a command, print only failures + summary (ANSI stripped, repeats folded); full log kept
         diff [--hunks]         compact diff: files + purpose + size                   cost   what reading things would cost in tokens
-KEEP    learn "text" [--ref a,b]   add a lesson (docs/LESSONS.md)        audit   stale / broken / contradicting lessons, router, guide, plans
+KEEP    learn "text" [--ref a,b] [--test path]   add a lesson (docs/LESSONS.md)        audit   stale / broken / contradicting lessons, router, guide, plans
         handoff ["note"]       write docs/HANDOFF.md so the next chat resumes exactly here
         secrets [--staged|--all]   find keys/tokens before they are committed
 SYSTEM  init [--tool all|claude,cursor,copilot,windsurf,gemini,agents,cline,aider] [--no-hooks]   index   structure [--draft]   inventory
