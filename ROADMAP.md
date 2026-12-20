@@ -24,6 +24,9 @@ Running the new indexer on an uploaded real repo found three bugs the synthetic 
 - Freshness guard (index refreshes itself), `ready`, install-by-link.
 - Self-improvement loop: usage log -> `retro`; `learn --test`; `recipe`/`do`; `bench` (hit@1/hit@5 + the Router row that fixes a miss).
 
+## Done in v2.4
+- `explain`, unchanged-output cache for `show`/`outline`/`explain`, `show --since`, cache-stable `prefix` + `brief` split, `when`; the AI_GUIDE auto block no longer carries a date.
+
 ## Next, in order of payoff
 1. **Auto-propose Router rows** from bench misses and `find` misses (today it prints the row; a human/AI pastes it).
 2. **Lesson regression runner:** `recheck` runs every lesson's `--test` and reports which mistakes have come back.

@@ -4,7 +4,7 @@
 
 Full reference for every file, command, config key, format and known limit: [`DOCUMENTATION.md`](DOCUMENTATION.md).
 
-# AI Brain Kit 2.3 - the fastest way to understand and change any codebase with an AI
+# AI Brain Kit 2.4 - the fastest way to understand and change any codebase with an AI
 
 One folder (`brain/`) that gives a project a memory and makes every AI session cheap: it finds the right files by meaning, shows only the code you need, tells you what a change will break, runs tests without flooding the chat, and remembers what went wrong. Pure Python 3 standard library, no dependencies, no network calls of its own (`start`, `brief` and `handoff` run `git fetch origin` to see whether you are behind). Indexing only reads your files and never executes your source; `run`, `check` and `do` execute only the commands you put in `brain.json`, in recipes, or pass to `run`. Works with **Claude Code, Cursor, Copilot, Windsurf, Gemini CLI, Codex / AGENTS.md tools, Cline, Aider**.
 
@@ -67,6 +67,16 @@ Per project it is installed automatically. For all your projects / claude.ai: up
 
 ## Config (`brain/brain.json`)
 `commands.build|syntax|tests[]` · `test_cmd` (template with `{test}`) · `ignore_dirs` · `ignore_globs` · `structure_ignore` · `index_ignore_globs` · `plans_glob` · `main_branch`. List settings are merged with the defaults, so upgrading never loses a built-in ignore.
+
+## Spend tokens once (v2.4)
+| Command | Use it when | What you get |
+|---|---|---|
+| `explain NAME` | Before reading or changing a symbol | Definition, body, callers + blast radius, tests (with run command), lessons: one call instead of `find` + `show` + `impact` + `tests-for`. |
+| `show NAME --since` | After you edited it | Only the lines that changed since you last looked (this session), else vs git HEAD. |
+| (automatic) `show` / `outline` / `explain` repeat | The same read is asked again | One line: `unchanged since shown N min ago (~T tokens not re-sent)`; `--again` reprints. Changed code is never served from the cache; `brief`/`start` reset it; TTL `seen_ttl_min` (45). |
+| `when` | Unsure which command fits | A decision table. |
+| `prefix` | You build the system prompt | The stable part of `brief`, byte-identical between sessions (prompt-cache friendly). `brief` = prefix + a marker line + session state. |
+`retro` reports how many tokens the unchanged-stubs saved. Config: `seen_cache`, `seen_ttl_min`.
 
 ## Self-improvement (gets sharper and cheaper with use)
 | Command | What it does |

@@ -17,9 +17,9 @@ SYSTEM  init [--tool all|claude,cursor,copilot,windsurf,gemini,agents,cline,aide
         start   ready (is the brain filled in and fresh? READY / what is missing)   retro (what to learn: mistakes, repeats, misses, token hogs)   recipe / do (named commands)   bench (does ctx find the right file?)   check [--changed]   hooks   selftest   version
 Config: brain/brain.json. Languages: Python, JS/TS, Go, Rust, Java/Kotlin/C#, Ruby, PHP, C/C++, Swift, Dart, shell, SQL, HTML ids, CSS classes.
 """
-import collections, contextlib, datetime, fnmatch, io, json, math, os, re, subprocess, sys, time
+import collections, contextlib, datetime, difflib, fnmatch, hashlib, io, json, math, os, re, shlex, subprocess, sys, time
 
-VERSION = '2.3.0'
+VERSION = '2.4.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)          # brain/ lives at the project root
 CACHE = os.path.join(HERE, '.cache')
@@ -40,6 +40,8 @@ DEFAULT_CFG = {
     "index_ignore_globs": ["brain/*", ".claude/*"],
     "max_index_file_kb": 1500,
     "register_calls": ["registerPanel", "registerLatePanel", "registerTab", "registerRoute"],   # fn('id', ...) calls whose id becomes a `panel` symbol
+    "seen_cache": True,                   # show/outline/explain answer "unchanged since shown N min ago" for an identical repeat (--again prints it)
+    "seen_ttl_min": 45,                   # ...and forget what was shown after this many minutes (brief/start also reset it)
     "telemetry": True,                    # local usage log (brain/.cache/usage.jsonl, git-ignored, never sent) that feeds `retro`
     "auto_refresh": True,                 # find/ctx/brief rebuild symbols.idx themselves when a source file is newer or a file vanished
     "commands_checked": False,            # set true once build/syntax/tests are filled in (or confirmed to not exist); `ready` asks for it
@@ -451,7 +453,7 @@ def cmd_index(c=None, quiet=False):
     _IDX = None
     top = sorted(by_area.items(), key=lambda kv: -kv[1][1])[:14]
     auto = ['<!-- AUTO:START (rewritten by `python3 brain/brain.py index`; keep this block small) -->',
-            '_%s: %d files, %s lines, %d symbols. Biggest areas:_' % (today(), len(files), format(sum(v[1] for v in by_area.values()), ','), len(rows)), '',
+            '_%d files, %s lines, %d symbols. Biggest areas:_' % (len(files), format(sum(v[1] for v in by_area.values()), ','), len(rows)), '',
             '| Area | Files | Lines |', '|---|---:|---:|'] + ['| `%s` | %d | %s |' % (a, v[0], format(v[1], ',')) for a, v in top]
     auto.append('<!-- AUTO:END -->')
     block = '\n'.join(auto)
@@ -555,7 +557,9 @@ def body_range(lines, i0, lang, maxn):
 
 def cmd_show(args):
     if not args:
-        print('usage: show NAME [--lines N] [--file PATH]'); return 2
+        print('usage: show NAME [--lines N] [--file PATH] [--since]'); return 2
+    since = '--since' in args
+    args = [a for a in args if a != '--since']
     maxn = 80
     if '--lines' in args:
         maxn = int(args[args.index('--lines') + 1]);
@@ -576,6 +580,10 @@ def cmd_show(args):
         a, b = body_range(lines, ln - 1, lang_of(rel) or '', maxn)
     seg = lines[a:b + 1]
     shown = seg[:maxn]
+    cur = '\n'.join(seg)
+    if since:
+        rc = show_since(rel, name, a + 1, b + 1, cur); remember_body(rel, name, cur); return rc
+    remember_body(rel, name, cur)
     print('%s:%d-%d (%d lines)' % (rel, a + 1, b + 1, len(seg)))
     print('\n'.join(shown))
     if len(seg) > maxn:
@@ -861,10 +869,7 @@ def cmd_ctx(args):
 # ------------------------------------------------------------------ impact / tests-for
 IMPORT_RX = re.compile(r'^\s*(?:import\b|from\b.+\bimport\b|(?:const|let|var)\s+.*=\s*require\(|#include\b|use\s|using\s|require(?:_relative)?\b|@import)')
 
-def cmd_impact(args):
-    if not args:
-        print('usage: impact NAME'); return 2
-    name = args[0]
+def impact_scan(name):
     defs = [r for r in load_idx() if r[0] == name]
     stem_hit = [f for f in project_files() if os.path.splitext(os.path.basename(f))[0] == name]
     rx = re.compile(r'(?<![\w$])%s(?![\w$])' % re.escape(name))
@@ -882,6 +887,13 @@ def cmd_impact(args):
                 continue
             kind = 'import' if IMPORT_RX.match(ln) else ('call' if re.search(r'(?<![\w$])%s\s*\(' % re.escape(name), ln) else 'ref')
             per.setdefault(f, []).append((i, kind))
+    return defs, stem_hit, per
+
+def cmd_impact(args):
+    if not args:
+        print('usage: impact NAME'); return 2
+    name = args[0]
+    defs, stem_hit, per = impact_scan(name)
     files = sorted(per)
     tests = [f for f in files if is_test(f)]
     srcs = [f for f in files if not is_test(f)]
@@ -1198,6 +1210,7 @@ def git_state(c):
     return br, head, (behind if rc == 0 else None), len([x for x in st.split('\n') if x])
 
 def cmd_start(quiet=False):
+    seen_reset()
     c = cfg(); br, head, behind, nchg = git_state(c)
     out = ['git: %s @ %s | behind origin/%s: %s | working tree: %s' % (br or '?', head or '?', c['main_branch'], behind if behind is not None else 'unknown', ('%d changed files' % nchg) if nchg else 'clean')]
     if behind not in (None, '0', ''):
@@ -1237,7 +1250,7 @@ def cmd_handoff(args):
     print('handoff: docs/HANDOFF.md written (%d tokens)' % est('\n'.join(t)))
     return 0
 
-def cmd_brief(args):
+def stable_prefix():
     c = cfg(); out = [TERSE, '']
     g = read('AI_GUIDE.md'); proj = ''
     for t, body in guide_sections():
@@ -1245,9 +1258,15 @@ def cmd_brief(args):
             proj = '\n'.join(x for x in body.split('\n')[1:] if x.strip() and not x.strip().endswith(':') and 'FILL' not in x)[:900]
     out.append('PROJECT: ' + (proj.replace('\n', '\n  ') if proj else '(AI_GUIDE.md "Project in 10 lines" is empty: fill it from the code, it is the most valuable section)'))
     out += ['', 'LOOP: plan in docs/ -> rebase on origin/%s -> research (2 sources) -> own file + test -> `check` -> STRUCTURE.md + changelog + `learn` -> commit, rebase, push -> UI: screenshots, wait for OK.' % c['main_branch'],
-            'TOOLS: ctx "task" | find | show | outline | impact | tests-for | map DIR | guide SEC | run "cmd" | diff | learn | audit | handoff | secrets',
+            'TOOLS: ctx "task" | find | explain | show [--since] | outline | impact | tests-for | map DIR | guide SEC | run "cmd" | diff | learn | audit | handoff | secrets',
+            WHEN_LINE,
             'NEVER read AI_GUIDE.md / STRUCTURE.md / symbols.idx / generated or built files whole.',
             'SELF-IMPROVE: mistake -> `learn "what broke -> fix" --ref F --test T` | same command 3x -> `recipe add` | ctx pointed at the wrong file -> `bench add` | end of task -> `retro`'] + (['RECIPES (`do NAME`): ' + ', '.join(sorted(load_recipes()))] if load_recipes() else []) + ['']
+    return '\n'.join(out)
+
+def cmd_brief(args):
+    pre = stable_prefix()
+    out = ['--- session state (changes every session; everything above is byte-identical between sessions, so it can be cached) ---']
     out += cmd_start(quiet=True)
     for t, body in guide_sections():
         if t.startswith('7'):
@@ -1258,7 +1277,7 @@ def cmd_brief(args):
     if nl:
         out.append('LESSONS: %d recorded (ctx surfaces the relevant ones)' % nl)
     task = ' '.join(args).strip()
-    text = '\n'.join(out)
+    text = pre + '\n\n' + '\n'.join(out)
     print(text)
     print('\n[brief ~%d tokens]' % est(text))
     if task:
@@ -1357,6 +1376,167 @@ python3 brain/brain.py structure || { echo "commit blocked: update STRUCTURE.md 
 python3 brain/brain.py audit --quiet || echo "(audit found broken references; run: python3 brain/brain.py audit)"
 exit 0
 '''
+
+# ------------------------------------------------------------------ v2.4: explain, seen-cache, show --since, stable prefix, when
+SEEN_CMDS = ('show', 'outline', 'explain')
+
+WHEN_LINE = ('WHEN: where is X? `find X` | what is this feature / where do I start? `ctx "words"` | about to read or change X? `explain X` (definition + callers + tests + lessons in ONE call) | '
+             'verify my edit? `show X --since` (changed lines only) | what breaks? `impact X` | the tool says "unchanged"? it is already earlier in this conversation (`--again` reprints) | full table: `when`')
+
+WHEN_TABLE = '''WHEN TO USE WHAT  (python3 brain/brain.py <command>)
+ start of a session .............. brief "task"        (stable part first, session state after the marker line)
+ where is X defined? ............. find X             (--all also lists hidden nested/common helpers)
+ what is this feature / where to start? ... ctx "the user's words"
+ about to read or change X ....... explain X          definition + body + callers + tests + lessons in ONE call
+                                                       (replaces find + show + impact + tests-for: 4 calls -> 1)
+ only the code of X .............. show X [--lines N]
+ verify my edit of X ............. show X --since     only the lines that changed since you last looked
+ all call sites of X ............. impact X           (blast radius LOW/MEDIUM/HIGH)
+ which tests cover file F ........ tests-for F
+ the same output again ........... the tool replies "unchanged since shown N min ago": it is earlier in this
+                                    conversation, do not ask again. Truly lost it (context cleared)? add --again
+ run tests / build ............... run "cmd"          (failures only; full log in brain/.cache/last_run.log)
+ a command you keep retyping ..... recipe add NAME "cmd", then do NAME
+ the tool pointed at the wrong file ... bench add "words" right/file   (and fix the Router row)
+ something cost you time ......... learn "what broke -> fix" --ref F --test T
+ end of a task ................... check --changed, retro, handoff "state" if unfinished
+ building a system prompt ........ put `prefix` first: it is byte-identical between sessions (prompt-cache friendly)'''
+
+def seen_path():
+    return os.path.join(CACHE, 'seen.json')
+
+def seen_load():
+    ttl = float(cfg().get('seen_ttl_min', 45)) * 60; now = time.time()
+    try:
+        d = json.load(open(seen_path(), encoding='utf-8'))
+    except (OSError, ValueError):
+        d = {}
+    for k in ('items', 'bodies'):
+        d[k] = {a: b for a, b in (d.get(k) or {}).items() if now - b.get('t', 0) <= ttl}
+    return d
+
+def seen_save(d):
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        for k, cap in (('items', 200), ('bodies', 60)):
+            if len(d[k]) > cap:
+                d[k] = dict(sorted(d[k].items(), key=lambda kv: kv[1].get('t', 0))[-cap:])
+        json.dump(d, open(seen_path(), 'w', encoding='utf-8'))
+    except OSError:
+        pass
+
+def seen_reset():
+    """A new session (brief/start) forgets what was shown: the AI's context may be fresh."""
+    try:
+        os.remove(seen_path())
+    except OSError:
+        pass
+
+def remember_body(rel, name, text):
+    if cfg().get('seen_cache', True):
+        d = seen_load(); d['bodies']['%s::%s' % (rel, name)] = {'t': time.time(), 'text': text[:30000]}; seen_save(d)
+
+def recall_body(rel, name):
+    b = seen_load()['bodies'].get('%s::%s' % (rel, name))
+    return (b['text'], int((time.time() - b['t']) / 60)) if b else None
+
+def run_seen(cmd, args, fn, again):
+    """Run a read-only command; if its output is byte-identical to what this session already got, print a one-line stub instead."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fn() or 0
+    text = buf.getvalue(); key = cmd + ' ' + ' '.join(args)
+    h = hashlib.md5(text.encode('utf-8', 'replace')).hexdigest()
+    d = seen_load(); it = d['items'].get(key)
+    if rc == 0 and not again and it and it.get('h') == h and len(text) >= 160:
+        tok = est(text)
+        print('[%s: unchanged since shown %d min ago (%d lines, ~%d tokens not re-sent). It is earlier in this conversation; add --again to print it anyway.]' % (key[:60], int((time.time() - it['t']) / 60), text.count('\n'), tok))
+        _EXTRA['saved'] = tok
+    else:
+        sys.stdout.write(text)
+        if rc == 0:
+            d['items'][key] = {'h': h, 't': time.time()}; seen_save(d)
+    return rc
+
+def show_since(rel, name, a1, b1, cur):
+    """Only the lines of a symbol that changed since it was last shown (this session), else since git HEAD."""
+    old = recall_body(rel, name)
+    if old is not None:
+        prev, ago = old
+        if prev == cur:
+            print('%s:%d-%d unchanged since you last saw it (%d min ago)' % (rel, a1, b1, ago)); return 0
+        d = [l for l in difflib.unified_diff(prev.split('\n'), cur.split('\n'), lineterm='', n=2) if not l.startswith(('---', '+++'))]
+        print('%s:%d-%d changed since you last saw it (%d min ago): +%d -%d' % (rel, a1, b1, ago, sum(1 for l in d if l.startswith('+')), sum(1 for l in d if l.startswith('-'))))
+        print('\n'.join(d[:60]))
+        if len(d) > 60:
+            print('... +%d more diff lines' % (len(d) - 60))
+        return 0
+    rc, out, _ = sh('git diff -U2 HEAD -- ' + shlex.quote(rel))
+    keep = []
+    for h in re.split(r'(?m)^(?=@@ )', out if rc == 0 else ''):
+        m = re.match(r'@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@', h)
+        if m and int(m.group(1)) <= b1 and int(m.group(1)) + max(int(m.group(2) or 1), 1) - 1 >= a1:
+            keep.append(h.rstrip('\n'))
+    if keep:
+        print('%s:%d-%d changed vs git HEAD (no earlier view this session):' % (rel, a1, b1)); print('\n'.join('\n'.join(keep).split('\n')[:60]))
+    else:
+        print('%s:%d-%d no change vs git HEAD in this range, and no earlier view this session (`show %s` prints the body)' % (rel, a1, b1, name))
+    return 0
+
+def cmd_when(args=None):
+    print(WHEN_TABLE); return 0
+
+def cmd_prefix(args=None):
+    """The stable part of `brief`: byte-identical between sessions (put it first in a cached system prompt)."""
+    p = stable_prefix(); print(p)
+    sys.stderr.write('[prefix ~%d tokens, identical between sessions]\n' % est(p)); return 0
+
+def cmd_explain(args):
+    """Everything needed before touching X, in one call: definition, body, callers, tests, lessons."""
+    maxn = 40
+    if '--lines' in args:
+        i = args.index('--lines'); maxn = int(args[i + 1]); args = args[:i] + args[i + 2:]
+    if not args:
+        print('usage: explain NAME [--lines N]'); return 2
+    name = args[0]
+    rows = [r for r in load_idx() if r.name == name] or [r for r in load_idx() if r.name.lower() == name.lower()]
+    rows.sort(key=lambda r: (RANK.get(r.kind, 4), r.rel, r.line))
+    if not rows:
+        print('no symbol "%s". Try: find %s | ctx "words"' % (name, name[:6])); return 1
+    r = rows[0]
+    print('%s  %s  %s%s' % (r.name, r.kind, fmt_loc(r), ('  ' + r.sig) if r.sig else ''))
+    if len(rows) > 1:
+        print('also defined: ' + ', '.join(fmt_loc(x) for x in rows[1:5]))
+    pur = parse_structure().get(r.rel)
+    if pur:
+        print('file: ' + pur[:140])
+    lines = text_of(r.rel).split('\n')
+    a, b = (r.line - 1, r.end - 1) if r.end > r.line else body_range(lines, r.line - 1, lang_of(r.rel) or '', maxn)
+    seg = lines[a:b + 1]
+    remember_body(r.rel, name, '\n'.join(seg))
+    print('--- BODY (%d lines)' % len(seg)); print('\n'.join(seg[:maxn]))
+    if len(seg) > maxn:
+        print('... +%d more lines (explain %s --lines %d)' % (len(seg) - maxn, name, len(seg)))
+    defs, stem_hit, per = impact_scan(name)
+    srcs = sorted(f for f in per if not is_test(f)); tests_m = sorted(f for f in per if is_test(f))
+    calls = sum(1 for f in srcs for _, k in per[f] if k == 'call')
+    print('--- USED BY  blast radius %s: %d source files, %d call sites, %d test files%s' % ('HIGH' if len(srcs) > 12 else ('MEDIUM' if len(srcs) > 3 else 'LOW'), len(srcs), calls, len(tests_m), '  (short name: may include unrelated words)' if len(name) < 4 else ''))
+    for f in srcs[:6]:
+        print('  %s  %s' % (f, ' '.join('%d%s' % (n, {'call': '', 'import': 'i', 'ref': 'r'}[k]) for n, k in per[f][:6])))
+    if len(srcs) > 6:
+        print('  ... +%d more files (impact %s)' % (len(srcs) - 6, name))
+    print('--- TESTS')
+    ts = tests_for_file(r.rel)[:3]
+    if ts:
+        for t in ts:
+            print('  %s%s' % (t, ('   run: ' + test_cmd_for(cfg(), t)) if test_cmd_for(cfg(), t) else ''))
+    else:
+        print('  none found for %s' % r.rel + ('; tests mentioning the name: ' + ', '.join(tests_m[:3]) if tests_m else ''))
+    wx = re.compile(r'(?<![\w$])%s(?![\w$])' % re.escape(name)); ls = [l for l in parse_lessons() if name in l['refs'] or r.rel in l['refs'] or wx.search(l['text'])]
+    print('--- LESSONS' + ('' if ls else ': none'))
+    for l in ls[:3]:
+        print('  - ' + l['text'][:150])
+    return 0
 
 # ------------------------------------------------------------------ self-improvement: usage log, retro, recipes, bench
 class _Tee:
@@ -1457,6 +1637,9 @@ def cmd_retro(args):
         per[r['cmd']][0] += 1; per[r['cmd']][1] += r.get('out', 0)
     top = sorted(per.items(), key=lambda kv: -kv[1][1])[:3]
     out.append('TOKENS by command: ' + ', '.join('%s %dx ~%dt' % (k, v[0], v[1] // 4) for k, v in top))
+    sv = [r['saved'] for r in rows if r.get('saved')]
+    if sv:
+        out.append('SEEN-CACHE: %d repeated reads answered "unchanged" (~%d tokens not re-sent)' % (len(sv), sum(sv)))
     for k, v in top:
         if v[0] >= 2 and v[1] / v[0] / 4 > 1200 and k in HOG_ADVICE:
             out.append('HEAVY: `%s` averages ~%d tokens  ->  %s' % (k, v[1] // v[0] // 4, HOG_ADVICE[k])); flagged = True
@@ -1611,7 +1794,9 @@ def pointer_text(project):
 
 1. FIRST command of every session:  python3 brain/brain.py brief "<your task in a few words>"
 2. Do NOT read AI_GUIDE.md, STRUCTURE.md or symbols.idx whole, and never generated/built files. Navigate with:
-   ctx "task" | find NAME | show NAME | outline FILE | impact NAME | tests-for FILE | map DIR | guide SECTION   (all: python3 brain/brain.py <cmd>)
+   ctx "task" | find NAME | explain NAME | show NAME [--since] | outline FILE | impact NAME | tests-for FILE | map DIR | guide SECTION   (all: python3 brain/brain.py <cmd>)
+   Right tool at the right time: `python3 brain/brain.py when`.  About to read or change X? `explain X` (definition + callers + tests + lessons in ONE call). After editing X? `show X --since` (only the changed lines).
+   A reply "unchanged since shown N min ago" means that text is already earlier in this conversation: do not ask again (`--again` only if your context was cleared).
 3. Run tests/builds through:  python3 brain/brain.py run "<command>"   (failures only; full log in brain/.cache/last_run.log)
 4. Output rules (terse): no narration ("let me check..."), no recap of what you just did, no permission-seeking for obvious steps, code/diff first.
    Final reply = what changed / what could not be verified / what the owner must decide.
@@ -1619,6 +1804,7 @@ def pointer_text(project):
    python3 brain/brain.py retro  (then: learn "what broke -> fix" --ref file --test testfile | recipe add NAME "cmd" for a command used 3x | bench add "words" file when ctx missed) ;
    python3 brain/brain.py handoff "state" if the work is unfinished.
 6. Before you commit: python3 brain/brain.py secrets --staged . Rebase on the base branch before every push. UI changes: screenshots first, wait for approval.
+7. If you build the system prompt yourself: put the output of `python3 brain/brain.py prefix` first (byte-identical between sessions, so provider prompt caching applies), then `brief` for the session state.
 ''' % project
 
 TOOLS = {  # tool -> [(path, kind)]  kind: plain | mdc | claude
@@ -1718,7 +1904,7 @@ def main():
     table = {'init': lambda: cmd_init(r), 'index': lambda: cmd_index(), 'find': lambda: cmd_find(r), 'outline': lambda: cmd_outline(r), 'show': lambda: cmd_show(r),
              'structure': lambda: cmd_structure(r), 'map': lambda: cmd_map(r), 'guide': lambda: cmd_guide(r), 'ctx': lambda: cmd_ctx(r), 'impact': lambda: cmd_impact(r),
              'tests-for': lambda: cmd_tests_for(r), 'run': lambda: cmd_run(r), 'diff': lambda: cmd_diff(r), 'learn': lambda: cmd_learn(r), 'audit': lambda: cmd_audit(r),
-             'secrets': lambda: cmd_secrets(r), 'handoff': lambda: cmd_handoff(r), 'brief': lambda: cmd_brief(r), 'cost': lambda: cmd_cost(), 'ready': lambda: cmd_ready(), 'retro': lambda: cmd_retro(r), 'recipe': lambda: cmd_recipe(r), 'do': lambda: cmd_do(r), 'bench': lambda: cmd_bench(r), 'inventory': lambda: cmd_inventory(),
+             'secrets': lambda: cmd_secrets(r), 'handoff': lambda: cmd_handoff(r), 'brief': lambda: cmd_brief(r), 'cost': lambda: cmd_cost(), 'ready': lambda: cmd_ready(), 'retro': lambda: cmd_retro(r), 'explain': lambda: cmd_explain(r), 'when': lambda: cmd_when(r), 'prefix': lambda: cmd_prefix(r), 'recipe': lambda: cmd_recipe(r), 'do': lambda: cmd_do(r), 'bench': lambda: cmd_bench(r), 'inventory': lambda: cmd_inventory(),
              'start': lambda: (cmd_start(), 0)[1], 'check': lambda: cmd_check(r), 'hooks': lambda: cmd_hooks(), 'version': lambda: print('ai-brain', VERSION)}
     if cmd == 'selftest':
         import runpy
@@ -1726,7 +1912,11 @@ def main():
     if cmd in table:
         t0 = time.time(); tee = _Tee(sys.stdout); sys.stdout = tee; rc = 1
         try:
-            rc = table[cmd]() or 0
+            if cmd in SEEN_CMDS and cfg().get('seen_cache', True):
+                again = '--again' in r; r[:] = [a for a in r if a != '--again']
+                rc = run_seen(cmd, r, table[cmd], again)
+            else:
+                rc = table[cmd]() or 0
             return rc
         finally:
             sys.stdout = tee.w

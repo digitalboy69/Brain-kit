@@ -45,6 +45,11 @@ You are working on **{{PROJECT}}**. File types here: {{TOP_TYPES}}. This file te
 |---|---|
 | Session start (rules + project + status + handoff [+ task context]) | `python3 brain/brain.py brief "task"` |
 | Context for a task / find a symbol / outline / read a symbol | `ctx "task"` / `find NAME` / `outline FILE` / `show NAME` |
+| **About to read or change X: everything in one call** (definition, body, callers, tests, lessons) | `explain NAME` (replaces find + show + impact + tests-for) |
+| **Verify my edit** (only the lines that changed since you last looked) | `show NAME --since` |
+| Repeat of an identical read answers "unchanged since shown N min ago" (already in your context; `--again` to reprint) | `show` / `outline` / `explain` |
+| Which command now? | `when` (decision table) |
+| Stable, cache-friendly start text for a system prompt | `prefix` (then `brief` for session state) |
 | Who uses it? Which tests? | `impact NAME` / `tests-for FILE` |
 | Run something, see only failures | `run "<cmd>"` |
 | What did I change? | `diff` (`--hunks`) |

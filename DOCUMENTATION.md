@@ -1,4 +1,4 @@
-# Brain-kit: full documentation (v2.3.0)
+# Brain-kit: full documentation (v2.4.0)
 
 Raw reference for everything in this repository, written from the source code. Where the code and an older README disagree, this file follows the code. Section 21 lists known limits and bugs honestly.
 
@@ -32,7 +32,7 @@ Contents
 
 ## 1. What it is
 
-Brain-kit gives an AI coding assistant a cheap, accurate map of a codebase so it does not have to read files to find its way around. It is one Python file (`brain/brain.py`, 1,740 lines, standard library only, Python 3.8+) plus markdown templates and a Claude skill.
+Brain-kit gives an AI coding assistant a cheap, accurate map of a codebase so it does not have to read files to find its way around. It is one Python file (`brain/brain.py`, 1,931 lines, standard library only, Python 3.8+) plus markdown templates and a Claude skill.
 
 The problem: an assistant starting a session either reads many files (expensive) or greps blindly (slow, misses things). The kit replaces that with:
 
@@ -57,21 +57,21 @@ Branches: `main` and `Root` are identical (both at the same commit). The earlier
 
 | Path | Lines | What it is |
 |---|---:|---|
-| `README.md` | 93 | Human intro. Its first lines are a pointer telling AI agents to read only `INSTALL_FOR_AI.md`. |
+| `README.md` | 105 | Human intro. Its first lines are a pointer telling AI agents to read only `INSTALL_FOR_AI.md`. |
 | `INSTALL_FOR_AI.md` | 62 | The instruction file an AI follows when a user pastes the repo URL and says "install this skill". |
 | `AGENTS.md`, `CLAUDE.md` | 2 each | Two-line pointers (for agents that auto-read these) to `INSTALL_FOR_AI.md`. They belong to the kit repo only and are never copied to a project. |
 | `install.py` | 105 | The installer (section 4). |
 | `install.sh` | 3 | `exec python3 install.py "$@"` wrapper. |
 | `make_zip.py` | 17 | Builds `dist/ai-brain-kit.zip` and `dist/ai-brain-skill.zip`. |
-| `ROADMAP.md` | 36 | Reasoning behind v2.1+ changes, what is done, what is next. |
+| `ROADMAP.md` | 39 | Reasoning behind v2.1+ changes, what is done, what is next. |
 | `.gitignore` | 6 | `__pycache__/ *.pyc brain/.cache/ brain/brain.json dist/ .DS_Store` |
-| `brain/brain.py` | 1740 | The whole tool. |
-| `brain/selftest.py` | 152 | End-to-end tests (section 18). Run via `python3 brain/brain.py selftest`. |
-| `brain/templates/AI_GUIDE.md` | 76 | Template for the project's `AI_GUIDE.md`. |
-| `brain/templates/AI_START_HERE.md` | 22 | Template for `docs/AI_START_HERE.md` (the source of the pointer files' content). |
+| `brain/brain.py` | 1931 | The whole tool. |
+| `brain/selftest.py` | 175 | End-to-end tests (section 18). Run via `python3 brain/brain.py selftest`. |
+| `brain/templates/AI_GUIDE.md` | 81 | Template for the project's `AI_GUIDE.md`. |
+| `brain/templates/AI_START_HERE.md` | 29 | Template for `docs/AI_START_HERE.md` (the source of the pointer files' content). |
 | `brain/templates/LESSONS.md` | 4 | Template for `docs/LESSONS.md`. |
 | `brain/templates/PLAN_TEMPLATE.md` | 30 | Template for `docs/PLAN_TEMPLATE.md`. |
-| `skill/codebase-brain/SKILL.md` | 44 | The Claude skill (section 15). |
+| `skill/codebase-brain/SKILL.md` | 47 | The Claude skill (section 15). |
 | `skill/codebase-brain/references/prompts.md` | 22 | Prompts to paste. |
 | `skill/codebase-brain/references/working-method.md` | 31 | The working method and token rules. |
 | `DOCUMENTATION.md` | this file | Full reference. |
@@ -195,6 +195,8 @@ The kit's own files (`README.md`, `INSTALL_FOR_AI.md`, `install.py`, `make_zip.p
 | `max_index_file_kb` | `1500` | Skip indexing larger files. |
 | `register_calls` | `registerPanel registerLatePanel registerTab registerRoute` | `fn('id', ...)` calls whose id becomes a `panel` symbol. |
 | `telemetry` | `true` | Local usage log feeding `retro`. |
+| `seen_cache` | `true` | `show`/`outline`/`explain` answer an identical repeat with a one-line "unchanged" stub (section 16.7). |
+| `seen_ttl_min` | `45` | Minutes after which the session memory (stubs and `--since` baselines) is forgotten. |
 | `auto_refresh` | `true` | `find/ctx/brief` rebuild `symbols.idx` when stale. |
 | `commands_checked` | `false` | Set true when build/syntax/tests are filled in or confirmed absent; `ready` requires it otherwise. |
 | `common_name_threshold` | `4` | A function name defined in this many files is hidden (`local`). `0` turns the rule off. |
@@ -264,7 +266,7 @@ File extension decides the language (`EXT`): py; js (`.js .jsx .mjs .cjs .ts .ts
 ### 8.5 After per-file indexing (`cmd_index`)
 - **Common-name rule:** any `fn` name defined in at least `common_name_threshold` (default 4) distinct files, in any language, is turned into `local`.
 - **Token usage:** each `token` gets `used xN` or `unused`.
-- The index is written, then the **auto block** in `AI_GUIDE.md` between `<!-- AUTO:START ... -->` and `<!-- AUTO:END -->` is rewritten (date, file count, line count, symbol count and a table of the 14 biggest areas); it is created if missing.
+- The index is written, then the **auto block** in `AI_GUIDE.md` between `<!-- AUTO:START ... -->` and `<!-- AUTO:END -->` is rewritten (file count, line count, symbol count and a table of the 14 biggest areas; since v2.4 it carries no date, so it only changes when the numbers change); it is created if missing.
 - `index` is also called by `init`, `check`, the pre-commit hook, and automatically (section 8.6).
 
 ### 8.6 Freshness
@@ -282,19 +284,24 @@ Run everything as `python3 brain/brain.py <command> [args]`. Exit codes: 0 succe
 ### 9.1 Start
 | Command | Behaviour |
 |---|---|
-| `brief ["task words"]` | The one command to begin a session. Prints the terse output rules; `PROJECT:` (up to 900 characters of AI_GUIDE "Project in 10 lines", skipping empty/`FILL` lines); the `LOOP`, `TOOLS`, `NEVER read ... whole` and `SELF-IMPROVE` lines; `RECIPES (do NAME): ...` if any; then the `start` output; `RECENT CHANGES` (last 4 bullets of AI_GUIDE section 7); `LESSONS: N recorded`; `[brief ~N tokens]`. With task words it then prints `ctx` for them. |
+| `brief ["task words"]` | The one command to begin a session. Prints the **stable prefix** (byte-identical between sessions: terse output rules; `PROJECT:` (up to 900 characters of AI_GUIDE "Project in 10 lines", skipping empty/`FILL` lines); the `LOOP`, `TOOLS`, `WHEN`, `NEVER read ... whole` and `SELF-IMPROVE` lines; `RECIPES (do NAME): ...` if any), then the marker line `--- session state (changes every session ...) ---` and the `start` output; `RECENT CHANGES` (last 4 bullets of AI_GUIDE section 7); `LESSONS: N recorded`; `[brief ~N tokens]`. With task words it then prints `ctx` for them. |
 | `start` | `git: <branch> @ <sha> | behind origin/<main_branch>: N | working tree: N changed files`; a `!! BEHIND` warning with the rebase command if behind; the next open step of each plan; the first 16 non-empty lines of `docs/HANDOFF.md` up to its `Branch:` line. Runs `git fetch -q origin` (25 s timeout). |
 | `ready` | Prints file and symbol counts, then `READY` or `NOT READY (n)` with the list and exit 1. Checks: AI_GUIDE exists; no `FILL IN` / `FILL THIS IN` markers and "Project in 10 lines" bullets answered; Router has at least one non-example row; no `describe me` in STRUCTURE.md; `commands` has build/syntax/tests or `commands_checked` is true; `symbols.idx` exists. A missing git hook is a printed **note**, not a failure. |
+| `prefix` | Prints only the stable prefix of `brief` (the token estimate goes to stderr). Byte-identical between sessions as long as `AI_GUIDE.md`'s project text and the recipe names do not change, so a framework that builds the system prompt can put it first and benefit from provider prompt caching, then add `brief` output for the session state. |
+| `when` | Prints the decision table: which command to use when. |
 
 ### 9.2 Find
 | Command | Behaviour |
 |---|---|
 | `ctx "task" [--max TOKENS]` | Task-aware retrieval (section 10). Default budget 1,500 tokens. |
 | `find NAME [--all]` | Exact name (case-insensitive), then prefix, then substring (only for queries over 3 characters), each sorted by kind rank, path, line; at most 30 lines. Locals hidden unless `--all`; if hidden locals share the exact name it prints `(+N local helper(s) named "X" hidden; add --all ...)`. No hit prints a hint and records a miss for `retro`. Line format: `name<TAB>kind<TAB>file:start-end[<TAB>sig]`. |
+| `explain NAME [--lines N]` | Everything needed before touching a symbol, in one call: header (`name kind file:start-end (params)`), the file's purpose from `STRUCTURE.md`, `--- BODY` (default 40 lines), `--- USED BY` (blast radius, call sites, the first 6 files with line numbers), `--- TESTS` (up to 3 with their run command), `--- LESSONS` (up to 3 whose refs or text name it). Replaces four calls: `find` + `show` + `impact` + `tests-for`. Unknown name: exit 1 with a hint. |
 | `outline FILE [--all]` | `FILE` matches an exact path or a path suffix. Lists up to 200 symbols as `start-end kind name(sig)`; notes how many locals are hidden. |
-| `show NAME [--lines N] [--file PATH]` | Prints the body of a symbol (default cap 80 lines). Exact name first, then case-insensitive; ordered by kind rank; the header names up to five other candidates. Uses the stored range when present, otherwise `body_range`. |
+| `show NAME [--lines N] [--file PATH] [--since]` | Prints the body of a symbol (default cap 80 lines). Exact name first, then case-insensitive; ordered by kind rank; the header names up to five other candidates. Uses the stored range when present, otherwise `body_range`. With `--since`: only what changed since this symbol was last shown or explained in this session (a unified diff, 2 context lines, 60 lines max; `unchanged since you last saw it` if nothing), else the hunks of `git diff -U2 HEAD` that overlap the symbol, else a note that there is no baseline. |
 | `map [DIR]` | No argument: top folders with the number of `STRUCTURE.md` entries. With `DIR`: `STRUCTURE.md` lines whose path starts with `DIR/`, equals `DIR`, or whose filename contains `DIR` (150 max), then CSS families. Works even when `STRUCTURE.md` is empty (it says so). |
 | `guide [SECTION]` | Without argument: every `## ` section of AI_GUIDE.md with its token cost. With a number or word: prints that section (matches on the start of the title, then anywhere in it). |
+
+`show`, `outline` and `explain` are read-only and deterministic, so they go through the unchanged-output cache (section 16.7). Add `--again` to any of them to bypass it.
 
 ### 9.3 Impact
 | Command | Behaviour |
@@ -392,7 +399,7 @@ An existing file is updated in place between the markers, or the block is append
 | `aider` | `CONVENTIONS.md` |
 `all` writes every row. Unknown names print a warning.
 
-The text says, in order: (1) run `brief "<task>"` first every session; (2) never read AI_GUIDE.md, STRUCTURE.md or symbols.idx whole, navigate with the commands; (3) run tests through `run`; (4) terse output rules; (5) finish with `check --changed`, STRUCTURE.md and changelog updates, then `retro` (with `learn`/`recipe add`/`bench add` follow-ups) and `handoff` if unfinished; (6) `secrets --staged` before commits, rebase before pushing, screenshots first for UI changes.
+The text says, in order: (1) run `brief "<task>"` first every session; (2) never read AI_GUIDE.md, STRUCTURE.md or symbols.idx whole, navigate with the commands (the text names `explain`, `show --since`, `when`, and says that an "unchanged since shown" reply means the text is already in the conversation); (3) run tests through `run`; (4) terse output rules; (5) finish with `check --changed`, STRUCTURE.md and changelog updates, then `retro` (with `learn`/`recipe add`/`bench add` follow-ups) and `handoff` if unfinished; (6) `secrets --staged` before commits, rebase before pushing, screenshots first for UI changes; (7) if you build the system prompt, put `prefix` first.
 
 ---
 
@@ -414,7 +421,7 @@ The text says, in order: (1) run `brief "<task>"` first every session; (2) never
 | intro | What the brain is: AI_GUIDE.md + STRUCTURE.md + symbols.idx + `brain.py`. |
 | 0. Output rules | Terse replies by default; the user's own instructions win. |
 | 1. Detect | `brain/brain.py` exists -> use mode; missing -> set-up mode; no `python3` -> try `python`, else say so and fall back to normal search/read. |
-| 2. Use mode | Start with `brief "<task>"`, navigate with `ctx/find/outline/show/impact/tests-for/map/guide`, run through `run`, finish with `check --changed`, STRUCTURE.md, changelog, `handoff`. Not found? `find NAME --all`. |
+| 2. Use mode | Start with `brief "<task>"`, navigate with `ctx/find/outline/map/guide`, use `explain NAME` before touching a symbol and `show NAME --since` after editing it (`impact`/`tests-for` for the full lists), run through `run`, finish with `check --changed`, STRUCTURE.md, changelog, `handoff`. Not found? `find NAME --all`. |
 | 3. Set-up mode | Install with the bundled `scripts/install.py` (or follow `INSTALL_FOR_AI.md` of the repo), run `ready` until READY, run `audit`, do not change source, commit only if asked. |
 | 4. Self-improvement loop | `learn --test`, `recipe add`, `bench add`, `retro`. |
 | 5. Quality bar | Standards for finishing work. |
@@ -476,6 +483,17 @@ Line format in `docs/LESSONS.md`:
 ### 16.6 The loop
 mistake -> `learn --test`; same command 3x -> `recipe`; wrong `ctx` hit -> `bench add` + Router row; end of task -> `retro`; then `audit`. The pointer files, `AI_GUIDE.md`, `docs/AI_START_HERE.md`, the skill and the `brief` output all state this loop.
 
+### 16.7 Unchanged-output cache (v2.4)
+Purpose: an AI often re-reads the same thing. If the output is byte-identical to what this session already received, resending it costs tokens and adds nothing.
+- Applies to `show`, `outline`, `explain` (`SEEN_CMDS`) when `seen_cache` is true.
+- The command runs normally into a buffer. The key is `command + arguments`; the value is the md5 of the output plus the time it was first printed, kept in `brain/.cache/seen.json` (git-ignored, at most 200 entries).
+- If the key exists, the hash is identical, the exit code is 0, the output is at least 160 characters and `--again` was not given, the buffer is replaced by one line: `[show X: unchanged since shown N min ago (L lines, ~T tokens not re-sent). It is earlier in this conversation; add --again to print it anyway.]` and `T` is logged as `saved` for `retro`. A stub does not refresh the timestamp.
+- **Safety:** the key is the output hash, so any change to the code changes the output and prints in full. Nothing is ever served stale. The remaining risk is the opposite one: the model's context was cleared or compacted and it is told "unchanged" for text it no longer has. Mitigations: entries expire after `seen_ttl_min` (45) minutes; `brief` and `start` wipe the cache (a new session); `--again` always reprints; the stub text says what to do.
+- `seen.json` also keeps the last shown body of up to 60 symbols (30,000 characters each, same TTL) as the baseline for `show NAME --since`. This stores snippets of your source code in a local, git-ignored file.
+
+### 16.8 Stable prefix for prompt caching (v2.4)
+Provider prompt caching only helps when the start of the prompt is byte-identical between calls. `stable_prefix()` builds exactly that text: output rules, project summary, loop, tools, the `WHEN` line, the never-read rule, the self-improvement line and the recipe names. `brief` is `stable_prefix()` + a marker line + the volatile part (git state, behind-origin warning, plan step, handoff, recent changes, lesson count, optional `ctx`). `prefix` prints only the stable part. The `AI_GUIDE.md` auto block no longer contains a date for the same reason (it also stopped producing a daily diff). The `when` command and the pointer files tell the AI which command fits which moment.
+
 ---
 
 ## 17. Data formats (summary)
@@ -489,6 +507,7 @@ mistake -> `learn --test`; same command 3x -> `recipe`; wrong `ctx` hit -> `benc
 | `docs/BENCH.tsv` | Section 16.5. |
 | `brain/recipes.json` | Section 16.4. |
 | `brain/.cache/usage.jsonl` | Section 16.1. |
+| `brain/.cache/seen.json` | `{"items": {"show X": {"h": md5, "t": epoch}}, "bodies": {"path::name": {"t": epoch, "text": "..."}}}`; section 16.7. |
 | `brain/.cache/last_run.log` | `$ <cmd>`, `exit=<n>`, then the full output of the last `run`. |
 | `AI_GUIDE.md` auto block | Between `<!-- AUTO:START (...) -->` and `<!-- AUTO:END -->`: a date line and an area table. |
 | Plans (`docs/*PLAN*.md`) | Checklist lines `- [ ]`, `- [~]`, `- [x]`; the first `[ ]` or `[~]` is the "next step". |
@@ -498,7 +517,7 @@ mistake -> `learn --test`; same command 3x -> `recipe`; wrong `ctx` hit -> `benc
 
 ## 18. Selftest
 
-`python3 brain/brain.py selftest` (or `python3 brain/selftest.py`) builds a temporary git project with Python, JS, CSS and HTML files, runs the real commands against it and prints `ok  <name>` per check, then `selftest: ALL PASSED` (exit 0) or the failures. Current count: 88 checks. Coverage by area:
+`python3 brain/brain.py selftest` (or `python3 brain/selftest.py`) builds a temporary git project with Python, JS, CSS and HTML files, runs the real commands against it and prints `ok  <name>` per check, then `selftest: ALL PASSED` (exit 0) or the failures. Current count: 101 checks. Coverage by area:
 
 - **init:** pointer files, idempotence.
 - **index:** globals (`KP FM XS GK`), end lines, parameter lists, registered panels, common helper names hidden and recoverable with `--all`, 1-character names dropped, dense lines, generic nested names hidden, arrow-parameter signature, CSS tokens with usage counts, CSS families in `map`, v1 format still loads, auto-refresh on change and on deletion.
@@ -507,6 +526,7 @@ mistake -> `learn --test`; same command 3x -> `recipe`; wrong `ctx` hit -> `benc
 - **memory:** `learn`, `learn --test`, `audit` (broken ref, vanished test), `handoff`, `brief`.
 - **safety:** `secrets` detects a token; the pre-commit hook blocks a secret (skipped with a message when the environment ignores hooks); `structure` notices a new file and `--draft` fixes it; recipes refuse secrets and missing test paths.
 - **self-improvement:** `retro` (mistake, repeat, miss, tokens, real exception, silencing by recipe and by lesson), `recipe`, `do`, `bench` (hit and miss), usage log local and git-ignored.
+- **v2.4:** `explain` (all five parts; unknown name), the unchanged stub for an identical repeat, `--again`, `brief` starting a new session, changed code never served from the cache, `show --since` (diff, then unchanged), `when`, a byte-identical `prefix` across an index refresh, `brief` = prefix + marker, no date in the auto block, `retro` reporting saved tokens.
 - **install (only when run from the kit repo):** installing with the kit cloned inside a project, `--cleanup` removes it, expected files present and kit files absent, the index works, `ready` asks for docs then reaches READY once filled, `--global` installs skill + bundle + installer, and the skill alone can set up another repo.
 
 Limits of the suite: POSIX shell syntax (`HOME=... cmd`); the hook-blocking test cannot run where git ignores hooks; no Windows run.
@@ -549,7 +569,7 @@ Found while reading the code for this document. None is hidden by the tests.
 2. **Everything is shell-executed** (`shell=True`); recipes and `test_cmd` are trusted input.
 3. **Hook on machines without `python3`:** the hook's `secrets` and `structure` lines treat "command not found" as a failure and block the commit with a misleading message. Windows needs `sh` (Git for Windows provides it) and a `python3` on `PATH`.
 4. **Dead code:** `LANG['js']` and `LANG['css']` are no longer used (`index_js`/`index_css` replaced them); only `LANG['html']` and the other languages are used by the generic path.
-5. **`AI_GUIDE.md` is rewritten on every `index`** (the auto block carries today's date), and the hook stages it, so it shows as a modified file daily.
+5. **The unchanged-output cache trusts that the stub's text is still in the model's context** (section 16.7). TTL, session reset on `brief`/`start` and `--again` reduce but cannot remove that risk. `AI_GUIDE.md` is still rewritten on every `index`, but since v2.4 only when the numbers in its auto block change.
 6. **`secrets --all` skips `brain/`**; the staged scan reads added lines only.
 7. **JS indexing is line-based:** regex literals and unusual strings can desynchronise brace depth (resync happens at the next column-0 declaration in non-wrapped files; wrapped files can mislabel a few symbols `local`). Object-literal and class methods are not indexed as symbols; multi-line parameter lists are not captured; very long lines are cut off at 20,000 characters.
 8. **The common-name rule can hide legitimate names** (any `fn` name in 4+ files, in every language: `init`, `run`, `__init__`...). `find` reports how many were hidden; `--all` lists them; `"common_name_threshold": 0` disables it.
@@ -562,7 +582,7 @@ Found while reading the code for this document. None is hidden by the tests.
 15. **Savings figures** quoted in the skill reference are single-project measurements (section 20).
 16. **Selftest** is POSIX-shell based and has not been run on Windows.
 
-Fixed during this documentation pass: the module docstring and README claimed "No network" and "Never runs your code"; they now state the `git fetch` and the configured-command behaviour.
+Fixed in v2.4: the auto block's date (daily diff churn). Fixed during the documentation pass: the module docstring and README claimed "No network" and "Never runs your code"; they now state the `git fetch` and the configured-command behaviour.
 
 ---
 
@@ -574,6 +594,7 @@ Fixed during this documentation pass: the module docstring and README claimed "N
 | 2.1 | Indexer rewrite for JS/TS (depth tracking, globals, namespace objects, registered panels, nested/common helper hiding, exact ranges and parameter lists), CSS tokens with usage counts and families, v2 index format, plus wording and hygiene fixes (start-here contradiction, README claim, `make_zip.py`, `.gitignore`, selftest hook skip, skill description). Real-repo fixes: long and dense lines, arrow parameters, camelCase nested names kept. |
 | 2.2 | Install by link (`INSTALL_FOR_AI.md`, root pointers), `install.py` rewrite (`--tool auto`, `--cleanup`, `--global`, bundled skill), `ready`, self-refreshing `symbols.idx`. |
 | 2.3 | Self-improvement loop: usage log, `retro`, `learn --test`, `recipe`/`do`, `bench`; real-exception capture. |
+| 2.4 | Spend tokens once: `explain`, unchanged-output cache for `show`/`outline`/`explain`, `show --since`, cache-stable `prefix` (`brief` = prefix + session state), `when`; usage guidance added to pointer files, templates, skill and README. |
 
 Commits on `main` (equal to `Root`), oldest first: `1dd9a90` Initial commit; `43a05f1` Add files via GitPilot; `90358ea` v2.1; `b1931e2` real-repo fixes; `c7557e9` v2.2; `1dba1c6` ready; `84f91b2` v2.3; `2c5b927` retro exception fix. (Hashes are the rewritten ones.)
 
@@ -596,6 +617,7 @@ History rewrite: two folders used for testing (`Test/` with an example `symbols.
 | `brain.json is not valid JSON` | Fix the file; exit code 2. |
 | Output too long | `ctx --max 600`, `show --lines 30`, `run --max 15`. |
 | Want no usage log | `"telemetry": false` in `brain.json`; delete `brain/.cache/usage.jsonl`. |
+| The tool replies "unchanged since shown ..." but you no longer have that text (context was cleared) | Add `--again`, or run `brief` to start a new session. |
 | Update the kit in a project | Re-run `install.py` (safe): refreshes `brain.py` and templates, keeps your docs and config. |
 
 ---
@@ -605,6 +627,7 @@ History rewrite: two folders used for testing (`Test/` with an example `symbols.
 - **Add a language:** add an entry to `LANG` (list of `(kind, regex)` with the name in group 1) and map its extensions in `EXT`; the generic indexer handles ranges and signatures. Add a selftest case.
 - **Add a tool pointer:** add `'name': [(path, kind)]` to `TOOLS` (kind `plain`, `mdc` or `claude`) and a marker rule in `detect_tools()` in `install.py`.
 - **Add a secret pattern:** append `(label, regex)` to `SECRET_PATTERNS`.
+- **Make a command cache-aware:** add its name to `SEEN_CMDS` (it must be read-only and deterministic for a given project state).
 - **Add a command:** write `cmd_x(args)` returning an exit code, add `'x': lambda: cmd_x(r)` to the table in `main()`, document it in the module docstring and here, and add a selftest case. Logging is automatic.
 - **Teach the indexer a project vocabulary:** add function names to `register_calls` in `brain.json`.
 - **Change what counts as noise:** `common_name_threshold`, `local_min_len`, `index_ignore_globs`.

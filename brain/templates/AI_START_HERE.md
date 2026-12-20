@@ -12,6 +12,13 @@
 6. Commit with the attribution lines, rebase, push, verify the remote. UI changes: screenshots first, wait for approval.
 7. Reply: what changed / what could not be verified / what the owner must decide.
 
+## Spend tokens once (v2.4)
+- **Before touching X:** `explain X` = definition + body + callers + tests + lessons in one call. Do not chain `find` + `show` + `impact` + `tests-for` by hand.
+- **After editing X:** `show X --since` prints only the changed lines, not the whole body again.
+- **"unchanged since shown N min ago"** means that exact text is already earlier in this conversation. Use it; do not re-ask. Add `--again` only if your context was cleared or compacted. Changed code is never served from this cache.
+- **Unsure which command?** `python3 brain/brain.py when`.
+- **Building a system prompt?** Put `python3 brain/brain.py prefix` first; it is byte-identical between sessions, so provider prompt caching applies. Add `brief` (session state) after it.
+
 ## Self-improvement loop (this is how the brain gets better the more you use it)
 - A command failed and you fixed it, or you made a mistake: `learn "what broke -> the fix" --ref file --test testfile` (one line; `audit` flags it when the file or test vanishes).
 - You ran the same command 3 times: `recipe add NAME "cmd" --note why --test file`, then `do NAME` (names are listed in `brief`).
